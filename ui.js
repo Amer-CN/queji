@@ -1,6 +1,6 @@
-export const periods = {morning:'上午',afternoon:'下午',evening:'晚上'};
+export const periods = {morning:'上午',afternoon:'下午',evening:'晚上',unknown:'时段未记'};
 export const seats = {up:'上家',opposite:'对家',down:'下家'};
-const nth = {morning:0,afternoon:1,evening:2};
+const nth = {unknown:-1,morning:0,afternoon:1,evening:2};
 export const esc = value => String(value ?? '').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 export function money(cents, sign=true) {
   const abs=(Math.abs(cents)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});

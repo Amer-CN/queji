@@ -1,81 +1,91 @@
-import {emptyBook, readBook, writeBook, upsert, removeRecord, validateBook, STORAGE_KEY} from './ledger.js';
-import {journal, friends, report} from './views.js';
-import {cnDate, esc, icon, localISO, namesOf, shiftDate} from './ui.js';
+import {STORAGE_KEY} from './ledger.js';
+import {journal} from './views.js';
+import {friends,report} from './insights.js';
+import {esc,icon,localISO,shiftDate} from './ui.js';
 import {openEditor} from './editor.js';
-import {openBackup} from './backup.js';
+import * as table from './table-book.js';
+import {tableDashboard,seatChoices,lastTrio} from './table-view.js';
+import {directoryPage} from './directory.js';
+import {openTableBackup,downloadJSON} from './table-backup.js';
 
-const main=document.querySelector('#main'), toast=document.querySelector('#toast');
-const navs={journal:['手账','book-open'],friends:['牌友','users-round'],report:['统计','chart-no-axes-column-increasing']};
-const titles={journal:'我的手账',friends:'我的牌友',report:'输赢统计'};
+const main=document.querySelector('#main'),toast=document.querySelector('#toast');
+const tabs={table:['桌边','notebook-pen'],history:['牌局','book-open-text'],friends:['牌友','users-round'],report:['复盘','chart-no-axes-column-increasing']};
 const today=()=>localISO(new Date());
-const state={today:today(),month:today().slice(0,7),date:null,filter:'all',limit:30,allPending:false,query:'',friend:'',seat:'all',sort:'count',anchor:today(),unit:'month'};
-let book=emptyBook(),readError='',store=null,offlineReady=false,noticeTimer;
-function load(){try{store=window.localStorage;book=readBook(store);readError='';}catch(e){readError=e.message||'本机账本无法读取';}}
-load();
-function route(){const [tab,name]=location.hash.slice(1).split('/');state.friend='';if(tab==='friends'&&name){try{state.friend=decodeURIComponent(name);}catch{}}return Object.hasOwn(navs,tab)?tab:'journal';}
-function announce(message){toast.textContent=message;toast.classList.add('visible');clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>toast.classList.remove('visible'),3000);}
+const state={today:today(),month:today().slice(0,7),date:null,filter:'all',limit:30,allPending:false,query:'',friend:'',seat:'all',sort:'count',anchor:today(),unit:'month',tableSeat:'up',tablePersonId:null,directory:false};
+const route=()=>{const tab=location.hash.slice(1).split('/')[0];return Object.hasOwn(tabs,tab)?tab:'table'};
+let store,snap,problem='',offlineReady=false,timer,legacyDownloaded=false,picker=null;
+function load(){try{store=window.localStorage;snap=table.snapshot(store);problem=''}catch(e){snap=null;problem=e.message||'无法读取本机账本'}}
+function announce(msg){toast.textContent=msg;toast.classList.add('visible');clearTimeout(timer);timer=setTimeout(()=>toast.classList.remove('visible'),3300)}
+function migration(){return snap.raw===null&&Boolean(snap.legacyRaw)&&snap.book.records.length>0}
+function heading(tab){return `<div class="page-head"><h1>${tabs[tab][0]}</h1>${tab==='friends'?'<button class="text-button" data-action="directory">管理牌友与常用桌</button>':'<button class="primary" data-action="new">记一场</button>'}</div>`}
 function render(){
-  state.today=today();const tab=route();
-  document.title=`${titles[tab]} · 雀迹`;
-  const nav=Object.entries(navs).map(([key,[label,i]])=>`<a href="#${key}" ${key===tab?'aria-current="page"':''}>${icon(i,21)}<span>${label}</span></a>`).join('');
-  for(const el of document.querySelectorAll('.desktop-nav,.mobile-nav'))el.innerHTML=nav;
-  let secondary=cnDate(state.today,{year:'numeric',month:'long',day:'numeric',weekday:'long'});
-  if(tab==='friends')secondary=`${namesOf(book.records).length} 位牌友`;
-  if(tab==='report')secondary='按实际打牌日期汇总';
-  main.innerHTML=`<div class="page-head"><div><h1>${titles[tab]}</h1><p>${esc(secondary)}</p></div><button type="button" class="primary new-entry" id="new-record" data-action="new">${icon('plus',18)}记一场</button></div>${readError?`<div class="read-error" role="alert"><strong>本机账本暂时无法读取。</strong><p>${esc(readError)}</p><button data-action="backup" type="button">备份与恢复</button></div>`:tab==='journal'?journal(book.records,state):tab==='friends'?friends(book.records,state):report(book.records,state)}`;
+  state.today=today();const tab=route();document.title=tabs[tab][0]+' · 雀迹';
+  document.querySelector('.mobile-nav').innerHTML=Object.entries(tabs).map(([key,[label,glyph]])=>`<a href="#${key}" ${key===tab?'aria-current="page"':''}>${icon(glyph,21)}<span>${label}</span></a>`).join('');
+  if(!snap){main.innerHTML=`<section class="read-error" role="alert"><h1>账本暂时无法读取</h1><p>${esc(problem)}</p><button data-action="rescue">备份与恢复</button></section>`;return}
+  if(migration()){main.innerHTML=`<section class="migration-page"><h1>保留首版账本</h1><p>本机有 ${snap.book.records.length} 场首版牌局。先下载原始备份，再复制到新版；原始数据会保留。</p><div class="migration-actions"><button data-action="export-legacy">导出首版备份</button><button class="primary" data-action="migrate" ${legacyDownloaded?'':'disabled'}>开始使用桌边</button></div></section>`;return}
+  const {book}=snap,rs=table.namedBook(book).records;
+  if(tab==='table')main.innerHTML=tableDashboard(rs,{...state,month:state.today.slice(0,7)},book.people,book.presets);
+  if(tab==='history')main.innerHTML=heading(tab)+journal(rs,state);
+  if(tab==='friends')main.innerHTML=state.directory?directoryPage(book):heading(tab)+friends(rs,state);
+  if(tab==='report')main.innerHTML=heading(tab)+report(rs,state);
+  if(snap.legacyChanges.length)main.insertAdjacentHTML('afterbegin','<aside class="legacy-conflict"><b>首版页面另有更改</b><button data-action="backup">查看差异与备份</button></aside>');
 }
-function edit(trigger,id){
-  if(readError){backup(trigger);return;}
-  const record=id?book.records.find(r=>r.id===id):null;
-  if(id&&!record){load();render();announce('这场牌局已不存在');return;}
-  const base=book;
-  openEditor({book:base,record,date:!record&&route()==='journal'&&state.date?state.date:today(),trigger,
-    onSave(r){const next=writeBook(store,upsert(base,r),base);book=next;
-      if(!record&&route()==='journal'){state.month=r.date.slice(0,7);if(state.date)state.date=r.date;state.filter='all';state.allPending=false;}
-      render();announce(r.net===null?'已留桌，散场后可结算':record?'本场记录已更新':'已记下这一场');},
-    onDelete(deleteID){book=writeBook(store,removeRecord(base,deleteID),base);render();announce('已删除本场记录');}
+function accept(next,msg){snap=next;problem='';render();if(msg)announce(msg)}
+async function write(next,msg,base=snap){const saved=await table.commitExclusive(store,base,next);accept(saved,msg)}
+function backup(trigger){if(!snap){rescue(trigger);return}openTableBackup({store,initial:snap,offlineReady,trigger,onUpdated:s=>accept(s,'已更新本机账本')})}
+function rescue(trigger){if(!store){announce('本机存储不可用，请先检查浏览器权限。');return}openTableBackup({store,initial:null,offlineReady,trigger,onUpdated:s=>accept(s,'已按确认恢复本机账本')})}
+function edit(trigger,id=null,companions=[]){
+  if(!snap||snap.legacyChanges.length){backup(trigger);return}
+  const base=snap,view=table.namedBook(base.book),record=id?view.records.find(r=>r.id===id):null;
+  if(id&&!record){load();render();announce('原场已不存在');return}
+  openEditor({book:view,record,companions,choicesOfNames:base.book.people.filter(p=>!p.archived).map(p=>p.name),checkPending:true,trigger,date:!id&&route()==='history'&&state.date?state.date:today(),
+    async onSave(r,match){const next=match?table.settle(base.book,match,r.net):table.saveNamed(base.book,r);await write(next,match?'已结算原场，场数不变':r.net===null?'已留桌，散场后可结算':'本场已保存',base);
+      if(route()==='table'&&!record){state.tablePersonId=null;state.tableSeat=Object.keys(r.seats).find(k=>r.seats[k])||'up'}
+      if(!record&&route()==='history'){state.month=r.date.slice(0,7);state.date=r.date;state.filter='all';state.allPending=false}render();},
+    async onDelete(rid){await write(table.removeGame(base.book,rid),'本场已删除',base)}
   });
 }
-function backup(trigger){
-  const base=book,initialError=readError;let raw=null;if(initialError&&store){try{raw=store.getItem(STORAGE_KEY);}catch{}}
-  openBackup({book:base,getCurrentBook:()=>readBook(store),readError:initialError,raw,offlineReady,trigger,onMessage:announce,onRestore(next){
-    if(initialError){if(!store)throw Error('本机存储不可用，请检查浏览器权限');if(store.getItem(STORAGE_KEY)!==raw)throw Error('账本已经更改，请重新打开后恢复');const valid=validateBook(next);store.setItem(STORAGE_KEY,JSON.stringify(valid));book=valid;readError='';}
-    else book=writeBook(store,next,base);
-    state.date=null;state.filter='all';state.allPending=false;state.limit=30;render();announce('账本已恢复');
-  }});
-}
-const safeDate=date=>typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&date>='0001-01-01'&&date<='9999-12-31';
-function moveMonth(step){const next=shiftDate(state.month+'-01','month',step);if(!safeDate(next))return;state.month=next.slice(0,7);state.date=null;state.allPending=false;state.limit=30;}
-function selectDay(date){if(!safeDate(date))return;state.date=date;state.month=date.slice(0,7);state.allPending=false;state.filter='all';state.limit=30;}
-document.addEventListener('click',e=>{
-  const b=e.target.closest('[data-action]');if(!b||b.closest('dialog'))return;const a=b.dataset.action;
-  if(a==='new'||a==='edit'){edit(b,b.dataset.id);return;}
-  if(a==='backup'){backup(b);return;}
-  if(a==='month-back'||a==='month-forward')moveMonth(a==='month-back'?-1:1);
-  else if(a==='day'){if(state.date===b.dataset.date){state.date=null;}else selectDay(b.dataset.date);}
-  else if(a==='today'){selectDay(today());}
-  else if(a==='clear-filter'){state.date=null;state.allPending=false;state.filter='all';state.limit=30;}
-  else if(a==='all-pending'){state.allPending=true;state.limit=30;}
-  else if(a==='more')state.limit+=30;
-  else if(a==='friend'){location.hash=b.dataset.name?'friends/'+encodeURIComponent(b.dataset.name):'friends';return;}
-  else if(a==='unit')state.unit=b.dataset.unit;
-  else if(a==='report-move'){const next=shiftDate(state.anchor,state.unit,Number(b.dataset.step));if(safeDate(next))state.anchor=next;}
-  else if(a==='report-today')state.anchor=today();
-  else if(a==='show-day'){selectDay(b.dataset.date);location.hash='journal';return;}
-  else return;
-  render();
-  if(a==='day'&&state.date&&window.matchMedia('(max-width:760px)').matches){
-    const section=main.querySelector('.records-section');section.setAttribute('tabindex','-1');section.focus({preventScroll:true});section.scrollIntoView({block:'start'});return;
-  }
-  if(a==='day'||a==='month-back'||a==='month-forward'||a==='unit'||a==='report-move'){
-    const target=[...main.querySelectorAll('[data-action]')].find(x=>x.dataset.action===a&&['date','unit','step'].every(key=>x.dataset[key]===b.dataset[key]));target?.focus({preventScroll:true});
-  }
+function choose(seat,trigger){const host=document.createElement('template');host.innerHTML=seatChoices(snap.book.people,seat);picker=host.content.firstElementChild;const d=picker;document.body.append(d);d.onclose=()=>{d.remove();picker=null;if(trigger.isConnected)trigger.focus()};d.showModal()}
+const validDate=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&d>='0001-01-01'&&d<='9999-12-31';
+function showDay(d){if(!validDate(d))return;Object.assign(state,{date:d,month:d.slice(0,7),allPending:false,filter:'all',limit:30})}
+function navigate(key){if(location.hash==='#'+key)render();else location.hash=key}
+function lookupFriend(){const [page,name]=location.hash.slice(1).split('/');if(page==='friends'&&name){try{state.friend=decodeURIComponent(name)}catch{state.friend=''}}else state.friend=''}
+document.addEventListener('click',async e=>{
+  const el=e.target.closest('[data-action]');if(!el||el.closest('dialog')&&el.dataset.action!=='select-seat')return;
+  const {action:a,id,seat,person}=el.dataset;
+  try{
+    if(a==='backup'||a==='rescue'){backup(el);return}if(!snap)return;
+    if(a==='export-legacy'){if(snap.legacyRaw!==null){downloadJSON(snap.legacyRaw,'雀迹-首版原始备份.json');legacyDownloaded=true;render()}return}
+    if(a==='migrate'){if(legacyDownloaded)await write(snap.book,'原账已保留');return}
+    if(a==='new'||a==='edit'){edit(el,id);return}
+    if(a==='use-preset'||a==='use-last'){const ids=snap.book.presets.find(p=>p.id===id)?.people;const ns=a==='use-last'?lastTrio(table.namedBook(snap.book).records)?.names:(ids||[]).map(k=>snap.book.people.find(p=>p.id===k)?.name);if(ns?.length===3)edit(el,null,ns);return}
+    if(a==='choose-seat'){choose(seat,el);return}
+    if(a==='select-seat'){state.tableSeat=seat;state.tablePersonId=snap.book.people.find(p=>p.name===person)?.id||'';picker?.close();render();return}
+    if(a==='directory'||a==='directory-back'){state.directory=a==='directory';render();return}
+    if(a==='archive-person'||a==='unarchive-person'){await write(table.changePerson(snap.book,id,{archived:a==='archive-person'}),a==='archive-person'?'已归档，历史不变':'已恢复牌友');return}
+    if(a==='remove-preset'){await write(table.removePreset(snap.book,id),'已移除常用桌，历史不变');return}
+    if(a==='home-pending'){state.allPending=true;state.limit=30;navigate('history');return}
+    if(a==='month-report'){state.anchor=today();state.unit='month';navigate('report');return}
+    if(a==='show-day'){showDay(el.dataset.date);navigate('history');return}
+    if(a==='friend'){navigate('friends/'+encodeURIComponent(el.dataset.name||''));return}
+    if(a==='unit')state.unit=el.dataset.unit;
+    else if(a==='report-move'){const d=shiftDate(state.anchor,state.unit,Number(el.dataset.step));if(validDate(d))state.anchor=d}
+    else if(a==='report-today')state.anchor=today();
+    else if(a==='month-back'||a==='month-forward'){const d=shiftDate(state.month+'-01','month',a==='month-back'?-1:1);if(!validDate(d))return;Object.assign(state,{month:d.slice(0,7),date:null,allPending:false,filter:'all',limit:30})}
+    else if(a==='day'){if(state.date===el.dataset.date)state.date=null;else showDay(el.dataset.date)}
+    else if(a==='today')showDay(today());
+    else if(a==='clear-filter')Object.assign(state,{date:null,allPending:false,filter:'all',limit:30});
+    else if(a==='all-pending')Object.assign(state,{allPending:true,limit:30});
+    else if(a==='more')state.limit+=30;else return;render();
+    if(a==='day'&&state.date)main.querySelector('.records-section')?.scrollIntoView({block:'start'});
+  }catch(err){announce(err.message||'操作未完成')}
 });
-document.addEventListener('change',e=>{const f=e.target.dataset.field;if(f==='filter'){state.filter=e.target.value;state.limit=30;state.allPending=false;render();}else if(f==='report-date'&&safeDate(e.target.value)){state.anchor=e.target.value;render();}else if(f==='friend-seat'||f==='friend-sort'){state[f==='friend-seat'?'seat':'sort']=e.target.value;render();}});
-function search(e){if(e.target.dataset.field!=='friend-query'||e.isComposing)return;const text=e.target.value,at=e.target.selectionStart;state.query=text;render();const n=main.querySelector('[data-field="friend-query"]');if(n){n.focus({preventScroll:true});if(at!==null)n.setSelectionRange(at,at);}}
+document.addEventListener('change',e=>{const f=e.target.dataset.field,v=e.target.value;if(f==='filter')Object.assign(state,{filter:v,allPending:false,limit:30});else if(f==='report-date'&&validDate(v))state.anchor=v;else if(f==='friend-seat')state.seat=v;else if(f==='friend-sort')state.sort=v;else return;render()});
+document.addEventListener('submit',async e=>{const f=e.target.closest('[data-directory-form]');if(!f)return;e.preventDefault();const d=new FormData(f);try{const k=f.dataset.directoryForm;if(k==='add-person')await write(table.addPerson(snap.book,d.get('name')),'已添加牌友');else if(k==='rename')await write(table.changePerson(snap.book,d.get('id'),{name:d.get('name')}),'已改名，原场未变');else if(k==='preset')await write(table.setPreset(snap.book,d.get('name'),[1,2,3].map(i=>d.get(`person${i}`))),'常用桌已保存')}catch(err){announce(err.message)}});
+function search(e){if(e.target.dataset.field!=='friend-query'||e.isComposing)return;state.query=e.target.value;const pos=e.target.selectionStart;render();const input=main.querySelector('[data-field="friend-query"]');input?.focus({preventScroll:true});if(input&&pos!==null)input.setSelectionRange(pos,pos)}
 document.addEventListener('input',search);document.addEventListener('compositionend',search);
-window.addEventListener('hashchange',()=>{render();window.scrollTo(0,0);main.focus({preventScroll:true});});
-window.addEventListener('storage',e=>{if(e.key===STORAGE_KEY||e.key===null){load();render();announce('已同步此设备其他页面的更改');}});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&today()!==state.today)render();});
-render();
-if('serviceWorker' in navigator && window.isSecureContext){navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).then(()=>{offlineReady=true;}).catch(()=>{offlineReady=false;});}
+window.addEventListener('hashchange',()=>{state.directory=false;lookupFriend();render();window.scrollTo(0,0);main.focus({preventScroll:true})});
+function reload(){const before=snap?.raw,old=snap?.legacyRaw,day=state.today;load();if(before!==snap?.raw||old!==snap?.legacyRaw||day!==today()||problem)render()}
+window.addEventListener('storage',e=>{if([STORAGE_KEY,table.TABLE_STORAGE_KEY,null].includes(e.key))reload()});document.addEventListener('visibilitychange',()=>{if(!document.hidden)reload()});
+load();lookupFriend();render();
+if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).then(()=>{offlineReady=true}).catch(()=>{});

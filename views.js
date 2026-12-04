@@ -22,8 +22,8 @@ function calendar(records,state){
       if(c.date.length!==10||c.date<'0001-01-01')return '<span></span>';
       const kind=markName(c),today=c.date===state.today,selected=state.date===c.date;
       const describe=`${c.date}${today?' 今天':''}，${c.settled}场已结算${c.settled?'，净额'+money(c.net):''}${c.pending?'，'+c.pending+'场待结算':''}`;
-      return `<button type="button" class="cal-day ${c.inMonth?'':'other-month'} ${today?'today':''} ${selected?'selected':''}" data-action="day" data-date="${c.date}" aria-pressed="${selected}" ${today?'aria-current="date"':''} aria-label="${esc(describe)}"><span>${c.day}</span>${kind?`<i class="dot ${kind}"></i>`:''}</button>`;
-    }).join('')}</div></div><div class="legend"><span><i class="dot win"></i>赢</span><span><i class="dot loss"></i>输</span><span><i class="dot draw"></i>平</span><span><i class="dot pending"></i>待结算</span></div></div></section>`;
+       return `<button type="button" class="cal-day ${c.inMonth?'':'other-month'} ${today?'today':''} ${selected?'selected':''}" data-action="day" data-date="${c.date}" aria-pressed="${selected}" ${today?'aria-current="date"':''} aria-label="${esc(describe)}"><span>${c.day}</span>${kind?`<small class="cal-amount ${kind}">${c.settled?shortMoney(c.net):'待结'}${c.pending&&c.settled?'·':''}</small>`:''}</button>`;
+     }).join('')}</div></div><p class="legend">金额为当日净额；「·」表示另有待结算牌局。</p></div></section>`;
 }
 
 function row(r){
@@ -31,7 +31,7 @@ function row(r){
   if(r.unseated?.length)known.push(`同桌 ${r.unseated.map(esc).join('、')}`);
   const person=known.join('<span class="sep">·</span>');
   const mon=+r.date.slice(5,7);const day=r.date.slice(-2);
-  return `<li><button class="record-row" type="button" data-action="edit" data-id="${esc(r.id)}" id="rec-${esc(r.id)}"><span class="rec-date"><b>${day}</b><small>${mon}月</small></span><span class="rec-text"><strong>${periods[r.period]}场</strong><small>${person||'未记牌友'}</small>${r.note?`<small class="row-note">${esc(r.note)}</small>`:''}</span><span class="rec-net ${kind}">${r.net===null?'待结算':shortMoney(r.net)}${r.net===0?'<small>打平</small>':''}</span>${icon('chevron-right',16)}</button></li>`;
+  return `<li><button class="record-row" type="button" data-action="edit" data-id="${esc(r.id)}" id="rec-${esc(r.id)}"><span class="rec-date"><b>${day}</b><small>${mon}月</small></span><span class="rec-text"><strong>${periods[r.period]||'时段未记'}场</strong><small>${person||'未记牌友'}</small>${r.note?`<small class="row-note">${esc(r.note)}</small>`:''}</span><span class="rec-net ${kind}">${r.net===null?'待结算':shortMoney(r.net)}${r.net===0?'<small>打平</small>':''}</span>${icon('chevron-right',16)}</button></li>`;
 }
 function entries(records,state){
   const global=state.allPending;const rows=historyRows(records,global?null:state.month,global?null:state.date,global?'pending':state.filter);

@@ -1,18 +1,18 @@
-const periods = { morning: '上午', afternoon: '下午', evening: '晚上' };
+const periods = { morning: '上午', afternoon: '下午', evening: '晚上', unknown: '时段未记' };
 const results = { pending: '待结算', win: '赢', loss: '输', draw: '平' };
 const seats = { up: '上家', opposite: '对家', down: '下家' };
 const pad = n => String(n).padStart(2, '0');
 
-export function draftFor({ record = null, date, now = new Date() }) {
+export function draftFor({ record = null, date, now = new Date(), companions = [] }) {
   const net = record?.net;
   return {
     id: record?.id ?? `q-${Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join('-')}`,
     date: record?.date ?? date ?? `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
-    period: record?.period ?? (now.getHours() < 12 ? 'morning' : now.getHours() < 18 ? 'afternoon' : 'evening'),
+    period: record?.period ?? 'unknown',
     result: net == null ? 'pending' : net > 0 ? 'win' : net < 0 ? 'loss' : 'draw',
     amount: net ? `${Math.floor(Math.abs(net) / 100)}.${pad(Math.abs(net) % 100)}` : '',
     up: record?.seats.up ?? '', opposite: record?.seats.opposite ?? '', down: record?.seats.down ?? '',
-    unseated: [...(record?.unseated ?? [])], note: record?.note ?? '',
+    unseated: [...(record?.unseated ?? companions)], note: record?.note ?? '',
   };
 }
 
@@ -71,8 +71,8 @@ function choices(name, options) {
   return Object.entries(options).map(([value, label]) => `<label class="qe-choice"><input type="radio" name="${name}" value="${value}"><span>${label}</span></label>`).join('');
 }
 
-export function openEditor({ book, record = null, date, onSave, onDelete, trigger = document.activeElement }) {
-  const initial = draftFor({ record, date });
+export function openEditor({ book, record = null, date, companions = [], choicesOfNames, checkPending = false, onSave, onDelete, trigger = document.activeElement }) {
+  const initial = draftFor({ record, date, companions });
   const dlg = document.createElement('dialog');
   dlg.className = 'qe-dialog';
   const key = `qe-${crypto.getRandomValues(new Uint32Array(1))[0]}`;
@@ -81,6 +81,7 @@ export function openEditor({ book, record = null, date, onSave, onDelete, trigge
     <header class="qe-head"><h2 id="${key}-heading" tabindex="-1" autofocus></h2>
       <button type="button" class="qe-close" aria-label="关闭" title="关闭"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg></button></header>
     <div class="qe-body">
+      <div class="qe-shortdates" role="group" aria-label="快捷日期"><button type="button" data-offset="0">今天</button><button type="button" data-offset="-1">昨天</button></div>
       <div class="qe-when"><label class="qe-field">打牌日期<input type="date" name="date" required></label>
         <fieldset><legend>时段</legend><div class="qe-choices">${choices('period', periods)}</div></fieldset></div>
       <fieldset><legend>本场结果</legend><div class="qe-choices qe-results">${choices('result', results)}</div>
@@ -104,7 +105,9 @@ export function openEditor({ book, record = null, date, onSave, onDelete, trigge
   for (const [name, value] of Object.entries(initial)) if (els.namedItem(name)) els.namedItem(name).value = value;
   initial.unseated.forEach((name, i) => { if (els.namedItem(`unseated-${i}`)) els.namedItem(`unseated-${i}`).value = name; });
   const list = dlg.querySelector('datalist');
-  for (const name of suggestedNames(book)) list.append(new Option(name, name));
+  for (const name of choicesOfNames ?? suggestedNames(book)) list.append(new Option(name, name));
+  if(companions.length)dlg.querySelector('.qe-unseated').open=true;
+  for(const button of form.querySelectorAll('[data-offset]'))button.onclick=()=>{const now=new Date();now.setDate(now.getDate()+Number(button.dataset.offset));els.date.value=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;clearError();};
   const snapshot = () => ({ ...initial, ...Object.fromEntries(new FormData(form)),
     unseated: [0,1,2].map(i => els.namedItem(`unseated-${i}`).value) });
   reflect();
@@ -149,17 +152,33 @@ export function openEditor({ book, record = null, date, onSave, onDelete, trigge
   form.addEventListener('input', clearError);
   form.addEventListener('input', reflect);
   form.addEventListener('change', reflect);
+  let completed=false;
+  async function submitValue(value,matchId=null){
+    if(completed)return; completed=true;
+    try{await onSave(value,matchId);dlg.close()}catch(err){completed=false;report(err,'未保存：')}
+  }
+  function chooseOriginal(next,matches){
+    const choice=document.createElement('section');choice.className='qe-matching';
+    const title=document.createElement('h3');title.textContent=next.date+' 有待结牌局';
+    const info=document.createElement('p');info.textContent='选原桌只补这次输赢；日期、座位和备注不变。';choice.append(title,info);
+    function action(label,handler){const el=document.createElement('button');el.type='button';el.textContent=label;el.onclick=handler;choice.append(el);return el}
+    for(const r of matches){const pals=[...Object.entries(seats).filter(([k])=>r.seats[k]).map(([k,l])=>l+' '+r.seats[k]),...(r.unseated||[])].join('、');const el=action(`${periods[r.period]} · ${pals||'未记牌友'}${r.note?' · '+r.note:''}`,()=>submitValue(next,r.id));el.dataset.matchId=r.id}
+    action('另记一场',()=>submitValue(next));action('返回修改',()=>{choice.remove();form.querySelector('.qe-body').hidden=false;form.querySelector('.qe-actions').hidden=false;save.focus()});
+    form.querySelector('.qe-body').hidden=true;form.querySelector('.qe-actions').hidden=true;form.querySelector('.qe-head').after(choice);choice.querySelector('button').focus();
+  }
   form.addEventListener('submit', e => {
     e.preventDefault();
     let next;
     try { next = recordFrom(snapshot()); } catch (err) { report(err); return; }
     if (record && !window.confirm(record.net === null && next.net !== null ? '确认结算这一场？' : '确认保存本场修改？')) return;
-    try { onSave(next); } catch (err) { report(err, '未保存：'); return; }
-    dlg.close();
+    if(dlg.querySelector('.qe-matching'))return;
+    if(checkPending&&!record&&next.net!==null){const matches=book.records.filter(r=>r.date===next.date&&r.net===null);if(matches.length){chooseOriginal(next,matches);return}}
+    submitValue(next);
   });
-  del.addEventListener('click', () => {
+  del.addEventListener('click', async () => {
     if (!record || !window.confirm(`删除 ${record.date} ${periods[record.period]}这场记录？此操作无法撤销。`)) return;
-    try { onDelete(record.id); } catch (err) { report(err, '未删除：'); return; }
+    if(completed)return; completed=true;
+    try { await onDelete(record.id); } catch (err) { completed=false;report(err, '未删除：'); return; }
     dlg.close();
   });
   document.body.append(dlg); dlg.showModal(); heading.focus();
