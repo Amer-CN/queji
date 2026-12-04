@@ -1,4 +1,4 @@
-import { STORAGE_KEY, importBackup, interval, validateBook as validateLegacyBook } from './ledger.js';
+import { STORAGE_KEY, importBackup, interval } from './ledger.js';
 
 export const TABLE_STORAGE_KEY = 'queji.table.book.v2';
 const PERSON_ID = /^p-[a-z0-9_-]{1,128}$/;
@@ -12,9 +12,11 @@ const text = (v,max,label,{empty=false}={}) => {
 
 export function emptyBook(legacyBase=null){return {version:2,revision:0,legacyBase,people:[],presets:[],records:[]};}
 function identity(value,pattern,label){if(typeof value!=='string'||!pattern.test(value))fail(`${label}编号无效`);return value;}
+function digest(text){let a=0x811c9dc5,b=0x9e3779b9;for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);a=Math.imul(a^c,0x01000193)>>>0;b=Math.imul(b^(c+i),0x85ebca6b)>>>0;}return a.toString(16).padStart(8,'0')+b.toString(16).padStart(8,'0')}
+function legacySignature(raw){if(raw===null)return null;const old=importBackup(raw);return {version:1,records:old.records.map(r=>[r.id,digest(JSON.stringify(r))])}}
 function normalize(value){
   if(!object(value)||value.version!==2||!Number.isSafeInteger(value.revision)||value.revision<0)fail('新版账本结构或修订号无效');
-  if(value.legacyBase!==null&&value.legacyBase!==undefined&&(typeof value.legacyBase!=='string'||value.legacyBase.length>32*1024*1024))fail('旧版只读基线无效');
+  if(value.legacyBase!==null&&value.legacyBase!==undefined&&(!object(value.legacyBase)||value.legacyBase.version!==1||!Array.isArray(value.legacyBase.records)||value.legacyBase.records.length>10000||value.legacyBase.records.some(r=>!Array.isArray(r)||r.length!==2||typeof r[0]!=='string'||typeof r[1]!=='string'||!/^[a-f0-9]{16}$/.test(r[1]))))fail('旧版只读校验基线无效');
   if(!Array.isArray(value.people)||value.people.length>10000||!Array.isArray(value.presets)||value.presets.length>10000||!Array.isArray(value.records)||value.records.length>10000)fail('牌友、桌组或场次列表无效');
   const ids=new Set(),names=new Set(),people=[];
   for(const p of value.people){if(!object(p))fail('牌友资料无效');const id=identity(p.id,PERSON_ID,'牌友'),name=text(p.name,30,'牌友昵称');if(ids.has(id)||names.has(name))fail('牌友编号或昵称重复');if(typeof p.archived!=='boolean')fail('牌友归档状态无效');ids.add(id);names.add(name);people.push({id,name,archived:p.archived});}
@@ -36,18 +38,16 @@ function normalize(value){
   return {version:2,revision:value.revision,legacyBase:value.legacyBase??null,people,presets,records};
 }
 export const validateBook=value=>normalize(value);
-function canonicalV1(book){return JSON.stringify(validateLegacyBook(book));}
 function fromLegacy(raw){
   if(raw===null)return emptyBook();
-  const old=importBackup(raw),legacyBase=canonicalV1(old),byName=new Map();
+  const old=importBackup(raw),legacyBase=legacySignature(raw),byName=new Map();
   for(const r of old.records)for(const n of [...Object.values(r.seats),...(r.unseated||[])])if(n&&!byName.has(n))byName.set(n,`p-legacy-${byName.size+1}`);
   const people=[...byName].map(([name,id])=>({id,name,archived:false}));
   const records=old.records.map(r=>({id:r.id,date:r.date,period:r.period==='morning'?'morning':r.period==='afternoon'?'afternoon':r.period==='evening'?'evening':'unknown',net:r.net,seats:Object.fromEntries(Object.entries(r.seats).map(([k,n])=>[k,n?byName.get(n):''])),...(r.unseated?.length?{unseated:r.unseated.map(n=>byName.get(n))}:{}),note:r.note||''}));
   return normalize({version:2,revision:0,legacyBase,people,presets:[],records});
 }
 function rawLegacy(storage){try{return storage.getItem(STORAGE_KEY)}catch{fail('无法读取本机存储。原始数据未更改。')}}
-function recordValue(r){return JSON.stringify(r);}
-function changedLegacy(base,current){if(base===current)return[];let before,after;const empty='{"version":1,"records":[]}';try{before=importBackup(base??empty).records;after=importBackup(current??empty).records;}catch{return[{id:'?',kind:'无法读取'}]};const a=new Map(before.map(r=>[r.id,r])),b=new Map(after.map(r=>[r.id,r])),out=[];for(const[id,r]of a)if(!b.has(id))out.push({id,kind:'移除'});else if(recordValue(r)!==recordValue(b.get(id)))out.push({id,kind:'改动'});for(const id of b.keys())if(!a.has(id))out.push({id,kind:'新增'});return out;}
+function changedLegacy(base,current){if(!base&&!current)return[];let a,b;try{a=new Map((base?.records||[]).map(([id,hash])=>[id,hash]));b=new Map((legacySignature(current)?.records||[]).map(([id,hash])=>[id,hash]))}catch{return[{id:'?',kind:'无法读取'}]}const out=[];for(const[id,hash]of a)if(!b.has(id))out.push({id,kind:'移除'});else if(hash!==b.get(id))out.push({id,kind:'改动'});for(const id of b.keys())if(!a.has(id))out.push({id,kind:'新增'});return out;}
 export function snapshot(storage=globalThis.localStorage){const legacy=rawLegacy(storage);let book,raw;try{raw=storage.getItem(TABLE_STORAGE_KEY);book=raw===null?fromLegacy(legacy):normalize(JSON.parse(raw));}catch(e){if(e instanceof SyntaxError)fail('新版账本损坏；原始数据未更改。');throw e;}return {book,raw,legacyRaw:legacy,legacyChanges:changedLegacy(book.legacyBase,legacy)};}
 export function legacyChanges(snap){return changedLegacy(snap.book.legacyBase,snap.legacyRaw);}
 function newId(prefix){const c=globalThis.crypto;if(!c?.getRandomValues)fail('当前浏览器无法安全生成本机编号');return prefix+'-'+Array.from(c.getRandomValues(new Uint32Array(3)),n=>n.toString(36)).join('');}
@@ -66,7 +66,7 @@ export function localWrite(fn){const locks=globalThis.navigator?.locks;return lo
 export const commitExclusive=(store,base,next)=>localWrite(()=>commit(store,base,next));
 export function replaceAfterReview(store,base,next){
   if(store.getItem(TABLE_STORAGE_KEY)!==base.raw||rawLegacy(store)!==base.legacyRaw)fail('账本已在其他页面更改，请重新打开后再保存。');
-  const b=normalize({...next,revision:(base.book?.revision||0)+1,legacyBase:base.legacyRaw});
+  const b=normalize({...next,revision:(base.book?.revision||0)+1,legacyBase:legacySignature(base.legacyRaw)});
   try{store.setItem(TABLE_STORAGE_KEY,JSON.stringify(b))}catch{fail('账本未保存，请检查空间或存储权限。')}
   return snapshot(store);
 }
