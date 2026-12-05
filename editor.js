@@ -1,3 +1,5 @@
+import {invoke} from './core.js';
+import {resultKey} from './ui.js';
 const periods = { morning: '上午', afternoon: '下午', evening: '晚上', unknown: '时段未记' };
 const results = { pending: '待结算', win: '赢', loss: '输', draw: '平' };
 const seats = { up: '上家', opposite: '对家', down: '下家' };
@@ -9,61 +11,19 @@ export function draftFor({ record = null, date, now = new Date(), companions = [
     id: record?.id ?? `q-${Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join('-')}`,
     date: record?.date ?? date ?? `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
     period: record?.period ?? 'unknown',
-    result: net == null ? 'pending' : net > 0 ? 'win' : net < 0 ? 'loss' : 'draw',
+    result: resultKey(net),
     amount: net ? `${Math.floor(Math.abs(net) / 100)}.${pad(Math.abs(net) % 100)}` : '',
     up: record?.seats.up ?? '', opposite: record?.seats.opposite ?? '', down: record?.seats.down ?? '',
     unseated: [...(record?.unseated ?? companions)], note: record?.note ?? '',
   };
 }
 
-function invalid(field, message) { throw Object.assign(new Error(message), { field }); }
-
 export function recordFrom(draft) {
-  const { id, date, period, result } = draft;
-  if (typeof id !== 'string' || !id.length || id.length > 64 || /[^A-Za-z0-9_-]/.test(id)) invalid('id', '记录编号无效。');
-  const day = new Date(`${date}T12:00:00Z`);
-  if (!/^\d{4}-\d\d-\d\d$/.test(date) || date.startsWith('0000') || !Number.isFinite(+day) || day.toISOString().slice(0, 10) !== date) invalid('date', '请选择有效的打牌日期。');
-  if (!Object.hasOwn(periods, period)) invalid('period', '请选择时段。');
-  if (!Object.hasOwn(results, result)) invalid('result', '请选择本场结果。');
-  let net = null;
-  if (result === 'draw') net = 0;
-  if (result === 'win' || result === 'loss') {
-    const amount = draft.amount.trim();
-    if (!/^\d+(?:\.\d{1,2})?$/.test(amount)) invalid('amount', '请填写正数金额，最多两位小数。');
-    const [yuan, fen = ''] = amount.split('.');
-    const cents = Number(yuan) * 100 + Number(fen.padEnd(2, '0'));
-    if (cents === 0 || cents > 9999999999) invalid('amount', '金额应在 0.01 至 99999999.99 元之间；打平请选择「平」。');
-    net = result === 'loss' ? -cents : cents;
-  }
-  const names = {}, seen = new Set();
-  for (const key of Object.keys(seats)) {
-    const name = draft[key].trim();
-    if (name.length > 30) invalid(key, '昵称不能超过 30 个字符。');
-    if (name && seen.has(name)) invalid(key, '同一牌友不能重复登记，请检查座次与未定位牌友。');
-    if (name) seen.add(name);
-    names[key] = name;
-  }
-  if (!Array.isArray(draft.unseated)) invalid('unseated-0', '未定位牌友信息无效。');
-  const unseated = [];
-  for (let index = 0; index < draft.unseated.length; index++) {
-    const name = String(draft.unseated[index] ?? '').trim();
-    if (name.length > 30) invalid(`unseated-${index}`, '昵称不能超过 30 个字符。');
-    if (!name) continue;
-    if (seen.has(name)) invalid(`unseated-${index}`, '同一牌友不能重复登记，请检查座次与未定位牌友。');
-    if (seen.size >= 3) invalid(`unseated-${index}`, '最多记三位牌友，请删去多余昵称。');
-    seen.add(name); unseated.push(name);
-  }
-  const note = draft.note.trim();
-  if (note.length > 240) invalid('note', '备注不能超过 240 个字符。');
-  return { id, date, period, net, seats: names, ...(unseated.length ? { unseated } : {}), note };
+  return invoke('editor.recordFrom',{draft});
 }
 
 export function suggestedNames(book) {
-  const counts = new Map();
-  for (const rec of book.records) for (const name of [...Object.values(rec.seats), ...(rec.unseated ?? [])]) {
-    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  return [...counts.keys()].sort((a,b) => counts.get(b) - counts.get(a));
+  return invoke('query.namesOf',{records:book.records}).sort((a,b)=>b.count-a.count).map(({name})=>name);
 }
 
 function choices(name, options) {
@@ -172,7 +132,7 @@ export function openEditor({ book, record = null, date, companions = [], choices
     try { next = recordFrom(snapshot()); } catch (err) { report(err); return; }
     if (record && !window.confirm(record.net === null && next.net !== null ? '确认结算这一场？' : '确认保存本场修改？')) return;
     if(dlg.querySelector('.qe-matching'))return;
-    if(checkPending&&!record&&next.net!==null){const matches=book.records.filter(r=>r.date===next.date&&r.net===null);if(matches.length){chooseOriginal(next,matches);return}}
+    if(checkPending&&!record&&next.net!==null){const matches=invoke('query.pendingOnDate',{records:book.records,date:next.date});if(matches.length){chooseOriginal(next,matches);return}}
     submitValue(next);
   });
   del.addEventListener('click', async () => {

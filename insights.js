@@ -1,9 +1,11 @@
-import { friendStats, stats, interval } from './ledger.js';
-import { esc, money, icon, periods, seats, cnDate, cnMonth, namesOf } from './ui.js';
+import { friendStats, stats } from './ledger.js';
+import { esc, money, icon, periods, seats, cnDate, cnMonth, namesOf, resultKey } from './ui.js';
 import {gameRow} from './table-view.js';
 
 const count = s => s.settled + s.pending;
-const num = n => `<span class="ins-num ${n < 0 ? 'ins-loss' : n > 0 ? 'ins-win' : ''}">${money(n)}</span>`;
+import {invoke} from './core.js';
+const outcomeClass=n=>({loss:'ins-loss',win:'ins-win'}[resultKey(n)]||'');
+const num=n=>`<span class="ins-num ${outcomeClass(n)}">${money(n)}</span>`;
 const net = s => s.settled ? num(s.net) : '<span class="ins-muted">—</span>';
 const avg = s => s.settled ? num(Math.sign(s.net) * Math.round(Math.abs(s.net) / s.settled)) : '<span class="ins-muted">—</span>';
 const empty = (symbol, title, hint) => `<div class="ins-empty">${icon(symbol,32)}<h2>${title}</h2><p>${hint}</p></div>`;
@@ -17,12 +19,12 @@ function summary(s) {
 function friendDetail(records,name,seat,limit) {
   const totals = friendStats(records,name);
   const breakdown = Object.entries(seats).map(([key,label]) => [label,totals[key]]);
-  const unknown = stats(records.filter(r=>r.unseated?.includes(name)));
+  const unknown = stats(invoke('query.filterFriend',{records,name,seat:'unknown'}));
   if (count(unknown)) breakdown.push(['座次未记',unknown]);
   const rows = breakdown.map(([label,s]) => {
     return `<tr><th scope="row">${label}</th><td>${count(s)} / ${s.settled}</td><td>${net(s)}</td><td>${avg(s)}</td></tr>`;
   }).join('');
-  const sources=records.filter(r=>seat==='all'?[...Object.values(r.seats),...(r.unseated||[])].includes(name):seat==='unknown'?r.unseated?.includes(name):r.seats[seat]===name).reverse().sort((a,b)=>b.date.localeCompare(a.date));
+  const sources=invoke('query.filterFriend',{records,name,seat});
   return `<section class="ins-profile"><header class="ins-heading"><h2>${esc(name)}</h2><span>同桌 ${count(totals.all)} 场</span></header>${summary(totals.all)}
     <h3>按牌友座次</h3><table class="ins-table"><thead><tr><th scope="col">座次</th><th scope="col">同桌 / 已结</th><th scope="col">净额（元）</th><th scope="col">场均（元）</th></tr></thead><tbody>${rows}</tbody></table>
     <h3>${seatOptions[seat]}记录 · ${sources.length} 场</h3><ul class="records">${sources.slice(0,limit).map(gameRow).join('')}</ul>${sources.length>limit?'<button data-action="more">查看更多记录</button>':''}<p class="ins-note">只计本人在这些牌局中的结果。</p></section>`;
@@ -34,26 +36,14 @@ function picker(field,label,options,current) {
   return `<label>${label} <select data-field="${field}">${Object.entries(options).map(([k,v])=>`<option value="${k}" ${k===current?'selected':''}>${v}</option>`).join('')}</select></label>`;
 }
 export function friends(records,{friend=null,query='',seat='all',sort='count',limit=30}={}) {
-  const availableSeats=records.some(r=>r.unseated?.length)?seatOptions:{all:'同桌',...seats};
-  if (!Object.hasOwn(availableSeats,seat)) seat='all';
-  if (!Object.hasOwn(sortOptions,sort)) sort='count';
-  const names = namesOf(records);
-  if (!names.length) return `<div class="ins-root">${empty('users-round','还没有牌友','在牌局中记下一个昵称，这里就会留下同桌记录。')}</div>`;
-  const key = query.trim().toLocaleLowerCase();
-  const byName = new Map();
-  for (const r of records) {
-    const participants=seat==='all' ? [...Object.values(r.seats),...(r.unseated||[])] : seat==='unknown'?(r.unseated||[]):[r.seats[seat]];
-    for (const n of participants) if(n) {
-      if (!byName.has(n)) byName.set(n,[]);
-      byName.get(n).push(r);
-    }
-  }
-  const sums=new Map(Array.from(byName,([name,rs])=>[name,stats(rs)]));
-  const score=s=>sort==='net' ? s.net : sort==='avg' ? s.net/(s.settled||1) : count(s);
-  const matches = names.filter(n => sums.has(n) && n.toLocaleLowerCase().includes(key)).sort((a,b)=>{
-    const x=sums.get(a), y=sums.get(b);
-    return Number(!x.settled)-Number(!y.settled) || score(y)-score(x) || y.net-x.net || a.localeCompare(b,'zh-CN');
-  });
+  const queryResult=invoke('query.friendDirectory',{records,seat,sort});
+  const availableSeats=queryResult.hasUnknown?seatOptions:{all:'同桌',...seats};
+  if(!Object.hasOwn(availableSeats,seat))seat='all';
+  if(!Object.hasOwn(sortOptions,sort))sort='count';
+  const key=query.trim().toLocaleLowerCase();
+  const matches=queryResult.entries.filter(entry=>entry.name.toLocaleLowerCase().includes(key)).map(entry=>entry.name);
+  const sums=new Map(queryResult.entries.map(entry=>[entry.name,entry.stats]));
+  const names=queryResult.entries.map(entry=>entry.name);
   const selected = matches.includes(friend) ? friend : matches[0];
   return `<div class="ins-root ins-friends"><section class="ins-directory"><header class="ins-heading"><h2>牌友名册</h2><span>${names.length} 人</span></header>
     <label class="ins-search">${icon('search',18)}<input type="search" aria-label="搜索牌友" placeholder="搜索昵称" maxlength="30" data-field="friend-query" value="${esc(query)}"></label>
@@ -73,30 +63,22 @@ function controls(anchor,unit,today,start,end) {
 }
 
 export function report(records,{anchor,unit='month',today=anchor}) {
-  const {start,end} = interval(anchor,unit);
-  const current = records.filter(r => r.date>=start && r.date<=end);
-  const overview = stats(current);
-  const days = new Map();
-  for (const r of current) { if (!days.has(r.date)) days.set(r.date,[]); days.get(r.date).push(r); }
-  const gross=[['赢场合计',current.filter(r=>r.net>0)],['输场合计',current.filter(r=>r.net<0)]];
-  const proof=gross.map(([label,list])=>`<details class="gross-proof"><summary>${label} · ${list.length} 场 <b>${money(Math.abs(stats(list).net),false)} 元</b></summary><ul class="records">${list.map(gameRow).join('')}</ul></details>`).join('');
-  let running=0;const points=Array.from(days.keys()).sort().filter(d=>days.get(d).some(r=>r.net!==null)).map(d=>({d,v:running+=stats(days.get(d)).net}));
+  const data=invoke('query.report',{records,anchor,unit});
+  const {start,end}=data;
+  const overview=data.stats,recordCount=data.recordCount,days=data.days;
+  const byId=new Map(records.filter(r=>typeof r.id==='string').map(r=>[r.id,r]));
+  const sources=ids=>ids.map(id=>byId.get(id)).filter(Boolean);
+  const winningRows=sources(data.grossWins.ids),losingRows=sources(data.grossLosses.ids);
+  const proof=`<details class="gross-proof"><summary>赢场合计 · ${data.grossWins.ids.length} 场 <b>${money(data.grossWins.total,false)} 元</b></summary><ul class="records">${winningRows.map(gameRow).join('')}</ul></details><details class="gross-proof"><summary>输场合计 · ${data.grossLosses.ids.length} 场 <b>${money(data.grossLosses.total,false)} 元</b></summary><ul class="records">${losingRows.map(gameRow).join('')}</ul></details>`;
+  const points=data.cumulative.map(p=>({d:p.date,v:p.net}));
   const ys=[0,...points.map(p=>p.v)],hi=Math.max(...ys),lo=Math.min(...ys),span=hi-lo||1;
   const y=v=>hi===lo?49:12+(hi-v)*75/span,serial=d=>Date.parse(d+'T12:00:00Z')/86400000,x=d=>20+260*(serial(d)-serial(start))/Math.max(1,serial(end)-serial(start));
   const trend=unit!=='day'&&points.length?`<section class="period-trend"><h3>期内累计</h3><svg viewBox="0 0 300 104" aria-label="期内累计净额，基线为零"><line x1="12" x2="289" y1="${y(0)}" y2="${y(0)}" stroke="#9caa9c"/><text x="0" y="${y(0)+4}" font-size="10">0</text><polyline points="${[[12,y(0)],...points.map(p=>[x(p.d),y(p.v)])].map(p=>p.join(',')).join(' ')}" fill="none" stroke="#25543e" stroke-width="2"/>${points.map(p=>`<a href="#history" data-action="show-day" data-date="${p.d}" aria-label="${cnDate(p.d)}累计 ${money(p.v)} 元，查看当天牌局"><circle cx="${x(p.d)}" cy="${y(p.v)}" r="6" fill="#25543e"/><title>${cnDate(p.d)}累计 ${money(p.v)} 元</title></a>`).join('')}</svg><p class="ins-note">${cnDate(start)}起算 · 截至${cnDate(points.at(-1).d)} ${money(points.at(-1).v)} 元</p></section>`:'';
-  const periodIcons = {morning:'sunrise',afternoon:'sun',evening:'moon',unknown:'clock-3'};
-  const byPeriod = Object.entries(periods).map(([key,label]) => {
-    const s=stats(current.filter(r=>r.period===key));
-    return `<tr><th scope="row"><span class="ins-period">${icon(periodIcons[key],17)}${label}</span></th><td>${count(s)}</td><td>${s.pending}</td><td>${net(s)}</td></tr>`;
-  }).join('');
-  const daily = Array.from(days.keys()).sort().reverse().map(d => {
-    const s=stats(days.get(d));
-    return `<button class="ins-day" type="button" data-action="show-day" data-date="${esc(d)}"><span><b>${esc(cnDate(d))}</b><small>${count(s)} 场${s.pending ? ` · ${s.pending} 场待结算` : ''}</small></span>${net(s)}${icon('chevron-right',16)}</button>`;
-  }).join('');
-  const dayTotals=Array.from(days,([d,rs])=>[d,stats(rs).net]);
-  const lowest=Math.min(0,...dayTotals.map(([,n])=>n));
-  const losses=unit!=='day' && lowest<0 ? `<p class="ins-note">净亏最多：${dayTotals.filter(([,n])=>n===lowest).map(([d])=>d).sort().map(d=>esc(cnDate(d))).join('、')}（${money(lowest)} 元）</p>` : '';
-  return `<div class="ins-root ins-report">${controls(anchor,unit,today,start,end)}${current.length ? `<section>${summary(overview)}${proof}${losses}</section>${trend}
-    <section><header class="ins-heading"><h3>分时段</h3><span>共 ${current.length} 场</span></header><table class="ins-table"><thead><tr><th scope="col">时段</th><th scope="col">场数</th><th scope="col">待结算</th><th scope="col">净额（元）</th></tr></thead><tbody>${byPeriod}</tbody></table></section>
-    <section><header class="ins-heading"><h3>每日明细</h3><span>${days.size} 个打牌日</span></header>${daily}</section>` : empty('calendar-days','本期没有牌局','这个日期范围内还没有记录。')}</div>`;
+  const periodIcons={morning:'sunrise',afternoon:'sun',evening:'moon',unknown:'clock-3'};
+  const byPeriod=Object.entries(periods).map(([key,label])=>{const s=data.byPeriod[key];return `<tr><th scope="row"><span class="ins-period">${icon(periodIcons[key],17)}${label}</span></th><td>${count(s)}</td><td>${s.pending}</td><td>${net(s)}</td></tr>`}).join('');
+  const daily=days.slice().reverse().map(({date:d,stats:s})=>`<button class="ins-day" type="button" data-action="show-day" data-date="${esc(d)}"><span><b>${esc(cnDate(d))}</b><small>${count(s)} 场${s.pending?` · ${s.pending} 场待结算`:''}</small></span>${net(s)}${icon('chevron-right',16)}</button>`).join('');
+  const losses=data.worstNet!==null?`<p class="ins-note">净亏最多：${data.worstDays.slice().sort().map(d=>esc(cnDate(d))).join('、')}（${money(data.worstNet)} 元）</p>`:'';
+  return `<div class="ins-root ins-report">${controls(anchor,unit,today,start,end)}${recordCount?`<section>${summary(overview)}${proof}${losses}</section>${trend}
+    <section><header class="ins-heading"><h3>分时段</h3><span>共 ${recordCount} 场</span></header><table class="ins-table"><thead><tr><th scope="col">时段</th><th scope="col">场数</th><th scope="col">待结算</th><th scope="col">净额（元）</th></tr></thead><tbody>${byPeriod}</tbody></table></section>
+    <section><header class="ins-heading"><h3>每日明细</h3><span>${days.length} 个打牌日</span></header>${daily}</section>`:empty('calendar-days','本期没有牌局','这个日期范围内还没有记录。')}</div>`;
 }

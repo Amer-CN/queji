@@ -1,17 +1,18 @@
 import {stats} from './ledger.js';
-import {esc,icon,cnDate,cnMonth,money,shortMoney,periods,historyRows} from './ui.js';
+import {invoke} from './core.js';
+import {esc,icon,cnDate,cnMonth,money,shortMoney,periods,historyRows,resultKey} from './ui.js';
 const positions={up:'上家',opposite:'对家',down:'下家'};
-const amountClass=n=>n===null?'pending':n<0?'loss':n>0?'win':'draw';
-export function lastTrio(records){for(const r of historyRows(records,null)){const names=[...new Set([...Object.values(r.seats),...(r.unseated||[])].filter(Boolean))];if(names.length===3)return {names,date:r.date}}return null}
+const amountClass=n=>({pending:'pending',loss:'loss',win:'win',draw:'draw'}[resultKey(n)]);
+export function lastTrio(records){return invoke('query.lastTrio',{records});}
 export function gameRow(r){const people=[...Object.entries(r.seats).filter(([,n])=>n).map(([k,n])=>positions[k]+' '+n),...(r.unseated||[]).map(n=>'同桌 '+n)];
  return `<li><button type="button" class="record-row" data-action="edit" data-id="${esc(r.id)}"><span class="rec-date"><b>${r.date.slice(-2)}</b><small>${Number(r.date.slice(5,7))}月</small></span><span class="rec-text"><strong>${r.period==='unknown'?periods.unknown:periods[r.period]+'场'}</strong><small>${esc(people.join(' · ')||'牌友未记')}</small>${r.note?`<small class="row-note">${esc(r.note)}</small>`:''}</span><span class="rec-net ${amountClass(r.net)}">${r.net===null?'待结算':shortMoney(r.net)}${r.net===0?'<small>平</small>':''}</span>${icon('chevron-right',16)}</button></li>`}
-function summary(records,month){const rs=records.filter(r=>r.date.startsWith(month)),s=stats(rs),won=rs.reduce((n,r)=>n+(r.net>0?r.net:0),0),lost=rs.reduce((n,r)=>n+(r.net<0?-r.net:0),0);
+function summary(records,month){const data=invoke('query.report',{records,anchor:month+'-01',unit:'month'}),s=data.stats,won=data.grossWins.total,lost=data.grossLosses.total;
  return `<section class="month-ledger"><div><span>${cnMonth(month)} · 本人净额</span><button class="month-amount" data-action="month-report"><strong class="${amountClass(s.net)}">${s.settled?shortMoney(s.net):'—'}<small>${s.settled?'元':'暂无已结金额'}</small></strong></button></div><p class="ledger-count">已结 ${s.settled} 场<br>待结 ${s.pending} 场</p><div class="summary-line"><span>赢 ${s.wins} 场 <b>${money(won,false).replace(/\.00$/,'')} 元</b></span><span>输 ${s.losses} 场 <b>${money(lost,false).replace(/\.00$/,'')} 元</b></span><span>平 ${s.draws} 场</span></div></section>`}
 export function tableDashboard(records,state,people=[],presets=[]){
- const ordered=historyRows(records,null),pending=ordered.filter(r=>r.net===null),source=pending[0]||ordered[0],seat=state.tableSeat||'up',original=source?.seats||{},byId=new Map(people.map(p=>[p.id,p]));
+ const ordered=historyRows(records,null),pending=historyRows(records,null,null,'pending'),source=pending[0]||ordered[0],seat=state.tableSeat||'up',original=source?.seats||{},byId=new Map(people.map(p=>[p.id,p]));
  const displayed={...original};if(state.tablePersonId!==null&&state.tablePersonId!==undefined)displayed[seat]=byId.get(state.tablePersonId)?.name||'';
  const name=displayed[seat]||'',chosen=state.tablePersonId===null||state.tablePersonId===undefined?!name&&!source:!name;
- const matches=!name&&state.tablePersonId!==''?ordered:ordered.filter(r=>(r.seats[seat]||'')===name),s=stats(matches),last=lastTrio(ordered);
+ const matches=!name&&state.tablePersonId!==''?ordered:invoke('query.filterFriend',{records:ordered,name,seat}),s=stats(matches),last=lastTrio(ordered);
  const first=!records.length;
  const board=`<header class="table-title"><h1>关系桌</h1><span>${source?(state.tablePersonId!==null?'筛选席位':cnDate(source.date)+' · '+(source.net===null?'待结桌':'上次牌局')):'相对于我的座位'}</span></header><section class="seat-world" aria-label="以我为参照的三个席位"><div class="table-felt" aria-hidden="true"></div>${[['opposite','north'],['up','west'],['down','east']].map(([k,spot])=>`<div class="table-seat seat-${spot}"><button class="seat-tap" data-action="select-seat" data-seat="${k}" data-person="${esc(displayed[k]||'')}" aria-label="${positions[k]} ${esc(displayed[k]||'未记')}" aria-pressed="${!!displayed[k]&&k===seat}"><span>${positions[k]}</span><b>${esc(displayed[k]||'未记')}</b></button><button class="seat-edit" data-action="choose-seat" data-seat="${k}" aria-label="选择${positions[k]}牌友" title="选择${positions[k]}牌友">${icon('chevron-down',16)}</button></div>`).join('')}<span class="seat-self">我</span></section>`;
  const wait=pending.length?`<section class="pending-line"><span class="pending-icon">${icon('hourglass',20)}</span><span><b>${pending.length} 场待结算</b><small>${cnDate(pending[0].date)} · ${periods[pending[0].period]}</small></span><div><button class="settle" data-action="${pending.length===1?'edit':'home-pending'}" data-id="${esc(pending[0].id)}">${pending.length===1?'结算这场':'查看待结'} ${icon('chevron-right',16)}</button></div></section>`:'';

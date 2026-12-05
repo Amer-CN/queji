@@ -1,10 +1,11 @@
 import {stats} from './ledger.js';
+import {invoke} from './core.js';
 import {calendarCells,cnDate,cnMonth,esc,historyRows,ib,icon,money,periods,resultKey,seats,shortMoney} from './ui.js';
 export {friends,report} from './insights.js';
 
 const tick = (label,n,cls) => `<div class="outcome-count"><span class="count-sign ${cls}">${label}</span><b>${n}</b><span class="count-unit">场</span></div>`;
 function monthCover(records,state){
-  const s=stats(records);const large=Math.abs(s.net)>99999999;
+  const s=invoke('query.report',{records,anchor:state.month+'-01',unit:'month'}).stats;const large=Math.abs(s.net)>99999999;
   return `<section class="cover" aria-label="${cnMonth(state.month)}输赢总览">
     <div class="cover-inner"><div class="cover-period"><span class="date-stamp">${state.month.replace('-',' / ')}</span><span class="cover-hair"></span></div>
     <h2 class="balance-label">${state.month===state.today.slice(0,7)?'本月':'当月'}净输赢</h2>
@@ -43,9 +44,8 @@ function entries(records,state){
     ${rows.length?`<ul class="records">${rows.slice(0,state.limit).map(row).join('')}</ul>${rows.length>state.limit?`<button class="more" type="button" data-action="more">再看 ${Math.min(30,rows.length-state.limit)} 场 ${icon('chevron-down',15)}</button>`:''}`:`<div class="empty-entry"><div class="empty-mark" aria-hidden="true"><span></span><span>${icon('pencil-line',23)}</span></div><h3>${filtered?'没有符合条件的牌局':'还没有牌局'}</h3><p>${filtered?'当前日期或结果下暂无记录。':'这一页，等你的第一场。'}</p>${filtered?'<button class="empty-link" type="button" data-action="clear-filter">查看本月记录</button>':`<button class="empty-link" type="button" data-action="new">记下第一场 ${icon('arrow-right',15)}</button>`}</div>`}</section>`;
 }
 export function journal(records,state){
-  const monthly=records.filter(r=>r.date.startsWith(state.month));
   const pending=historyRows(records,null,null,'pending');
   const p=pending[0];
-  return `${monthCover(monthly,state)}${p?`<section class="pending-line"><span class="pending-icon">${icon('hourglass',19)}</span><span><b>有 ${pending.length} 场待结算</b><small>${cnDate(p.date)} · ${periods[p.period]}场</small></span><div>${pending.length>1?'<button class="text-button" data-action="all-pending" type="button">查看全部</button>':''}<button class="settle" data-action="edit" data-id="${esc(p.id)}" type="button">去结算 ${icon('arrow-right',14)}</button></div></section>`:''}
+  return `${monthCover(records,state)}${p?`<section class="pending-line"><span class="pending-icon">${icon('hourglass',19)}</span><span><b>有 ${pending.length} 场待结算</b><small>${cnDate(p.date)} · ${periods[p.period]}场</small></span><div>${pending.length>1?'<button class="text-button" data-action="all-pending" type="button">查看全部</button>':''}<button class="settle" data-action="edit" data-id="${esc(p.id)}" type="button">去结算 ${icon('arrow-right',14)}</button></div></section>`:''}
    <div class="journal-grid">${entries(records,state)}${calendar(records,state)}</div>`;
 }
