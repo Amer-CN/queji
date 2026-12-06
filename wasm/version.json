@@ -2,7 +2,7 @@
   "rust": "1.99.0",
   "target": "wasm32-unknown-unknown",
   "wasmBindgen": "0.2.130",
-  "artifact": "fd93ae1705f279f9a99297b52eedb8672699940a08291840724e0185d209f0f7",
+  "artifact": "6155ae2c9d5c86ed3090fd6a08955b7518e39dc492d199cf88d2e2e73a1cdbe6",
   "glue": "0774554105d43864ac1a0de5e488c00f1401569e27603125d58b696bfd50fbf7",
-  "wasm": "8054ffb076a02390c026a85221d49f6a5fdb0417784ebd723c84d4cdb121ada2"
+  "wasm": "0c07decc8c2871590fdf00e9eb1c194d945affa4fc5829dcf1b79dfcefeb4cc2"
 }
