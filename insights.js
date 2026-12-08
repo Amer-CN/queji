@@ -50,7 +50,7 @@ export function friends(records,{friend=null,query='',seat='all',sort='count',li
     <div class="ins-tools">${picker('friend-seat','座次',availableSeats,seat)}${picker('friend-sort','排序',sortOptions,sort)}</div>
     <p class="ins-note">${seatOptions[seat]}时的本人净额（元）</p>
     <div class="ins-names">${matches.map(n => { const s=sums.get(n); return `<button type="button" class="ins-name" data-action="friend" data-name="${esc(n)}" aria-pressed="${selected===n}"><span><b>${esc(n)}</b><br><small>${count(s)} 场</small> · <small>已结 ${s.settled} 场</small></span><span>${net(s)}${sort==='avg'?`<br><small>场均 ${avg(s)}</small>`:''}</span></button>`; }).join('')}</div></section>
-    ${selected ? friendDetail(records,selected,seat,limit) : empty('search','没有符合条件的牌友','试试其他座次或昵称。')}</div>`;
+    ${selected ? friendDetail(records,selected,seat,limit) : names.length ? empty('search','没有符合条件的牌友','试试其他座次或昵称。') : empty('users','还没有牌友','记一场时填上昵称，或点右上角「管理牌友与常用桌」先添加。')}</div>`;
 }
 
 const units = {day:'日',week:'周',month:'月'};
@@ -62,8 +62,15 @@ function controls(anchor,unit,today,start,end) {
     <div class="ins-range"><h2>${esc(title)}</h2><div class="ins-arrows">${arrow(-1,'chevron-left',`上一${units[unit]}`,start==='0001-01-01')}<button type="button" data-action="report-today" ${today===anchor?'disabled':''}>今天</button>${arrow(1,'chevron-right',`下一${units[unit]}`,end==='9999-12-31')}</div></div>`;
 }
 
-export function report(records,{anchor,unit='month',today=anchor}) {
+export function report(records,{anchor,unit='month',today=anchor,people=[]}) {
   const data=invoke('query.report',{records,anchor,unit});
+  const g=invoke('query.genderReport',{records,people,anchor,unit});
+  const sexLabels={male:'男',female:'女',unknown:'未记'},seatLabels={up:'上家',opposite:'对家',down:'下家'};
+  const rate=s=>s.settled?Math.round(s.wins*100/s.settled)+'%':'—';
+  const few=s=>count(s)&&s.settled<5?' <small class="ins-muted">样本少</small>':'';
+  const sexRows=Object.entries(sexLabels).map(([k,l])=>{const s=g.bySex[k];return `<tr><th scope="row">${l}</th><td>${count(s)}</td><td>${net(s)}</td><td>${rate(s)}${few(s)}</td></tr>`}).join('');
+  const seatRows=Object.entries(seatLabels).map(([k,l])=>`<tr><th scope="row">${l}</th>${Object.keys(sexLabels).map(x=>{const s=g.bySeat[k][x];return `<td>${count(s)?`${count(s)} 场<br>${net(s)}${few(s)}`:'<span class="ins-muted">—</span>'}</td>`}).join('')}</tr>`).join('');
+  const genderSection=`<section><header class="ins-heading"><h3>按对手性别</h3><span>一场里同性别只算一次</span></header><table class="ins-table"><thead><tr><th scope="col">对手</th><th scope="col">场数</th><th scope="col">净额（元）</th><th scope="col">胜率</th></tr></thead><tbody>${sexRows}</tbody></table></section><section><header class="ins-heading"><h3>性别 × 座位</h3></header><table class="ins-table"><thead><tr><th scope="col">座位</th><th scope="col">男</th><th scope="col">女</th><th scope="col">未记</th></tr></thead><tbody>${seatRows}</tbody></table><p class="ins-note">胜率 = 赢的场数 ÷ 已结场数，平局不算赢。到「牌友」页可以补记性别。</p></section>`;
   const {start,end}=data;
   const overview=data.stats,recordCount=data.recordCount,days=data.days;
   const byId=new Map(records.filter(r=>typeof r.id==='string').map(r=>[r.id,r]));
@@ -73,12 +80,12 @@ export function report(records,{anchor,unit='month',today=anchor}) {
   const points=data.cumulative.map(p=>({d:p.date,v:p.net}));
   const ys=[0,...points.map(p=>p.v)],hi=Math.max(...ys),lo=Math.min(...ys),span=hi-lo||1;
   const y=v=>hi===lo?49:12+(hi-v)*75/span,serial=d=>Date.parse(d+'T12:00:00Z')/86400000,x=d=>20+260*(serial(d)-serial(start))/Math.max(1,serial(end)-serial(start));
-  const trend=unit!=='day'&&points.length?`<section class="period-trend"><h3>期内累计</h3><svg viewBox="0 0 300 104" aria-label="期内累计净额，基线为零"><line x1="12" x2="289" y1="${y(0)}" y2="${y(0)}" stroke="#9caa9c"/><text x="0" y="${y(0)+4}" font-size="10">0</text><polyline points="${[[12,y(0)],...points.map(p=>[x(p.d),y(p.v)])].map(p=>p.join(',')).join(' ')}" fill="none" stroke="#25543e" stroke-width="2"/>${points.map(p=>`<a href="#history" data-action="show-day" data-date="${p.d}" aria-label="${cnDate(p.d)}累计 ${money(p.v)} 元，查看当天牌局"><circle cx="${x(p.d)}" cy="${y(p.v)}" r="6" fill="#25543e"/><title>${cnDate(p.d)}累计 ${money(p.v)} 元</title></a>`).join('')}</svg><p class="ins-note">${cnDate(start)}起算 · 截至${cnDate(points.at(-1).d)} ${money(points.at(-1).v)} 元</p></section>`:'';
+  const trend=unit!=='day'&&points.length?`<section class="period-trend"><h3>期内累计</h3><svg viewBox="0 0 300 104" aria-label="期内累计净额，基线为零"><line x1="12" x2="289" y1="${y(0)}" y2="${y(0)}" stroke="#9caa9c"/><text x="0" y="${y(0)+4}" font-size="12" fill="#52685d">0</text><polyline points="${[[12,y(0)],...points.map(p=>[x(p.d),y(p.v)])].map(p=>p.join(',')).join(' ')}" fill="none" stroke="#25543e" stroke-width="2"/>${points.map(p=>`<a href="#history" data-action="show-day" data-date="${p.d}" aria-label="${cnDate(p.d)}累计 ${money(p.v)} 元，查看当天牌局"><circle cx="${x(p.d)}" cy="${y(p.v)}" r="22" fill="transparent"/><circle cx="${x(p.d)}" cy="${y(p.v)}" r="6" fill="#25543e" stroke="#f7f8f4" stroke-width="2"/><title>${cnDate(p.d)}累计 ${money(p.v)} 元</title></a>`).join('')}</svg><p class="ins-note">${cnDate(start)}起算 · 截至${cnDate(points.at(-1).d)} ${money(points.at(-1).v)} 元</p></section>`:'';
   const periodIcons={morning:'sunrise',afternoon:'sun',evening:'moon',unknown:'clock-3'};
   const byPeriod=Object.entries(periods).map(([key,label])=>{const s=data.byPeriod[key];return `<tr><th scope="row"><span class="ins-period">${icon(periodIcons[key],17)}${label}</span></th><td>${count(s)}</td><td>${s.pending}</td><td>${net(s)}</td></tr>`}).join('');
   const daily=days.slice().reverse().map(({date:d,stats:s})=>`<button class="ins-day" type="button" data-action="show-day" data-date="${esc(d)}"><span><b>${esc(cnDate(d))}</b><small>${count(s)} 场${s.pending?` · ${s.pending} 场待结算`:''}</small></span>${net(s)}${icon('chevron-right',16)}</button>`).join('');
   const losses=data.worstNet!==null?`<p class="ins-note">净亏最多：${data.worstDays.slice().sort().map(d=>esc(cnDate(d))).join('、')}（${money(data.worstNet)} 元）</p>`:'';
   return `<div class="ins-root ins-report">${controls(anchor,unit,today,start,end)}${recordCount?`<section>${summary(overview)}${proof}${losses}</section>${trend}
-    <section><header class="ins-heading"><h3>分时段</h3><span>共 ${recordCount} 场</span></header><table class="ins-table"><thead><tr><th scope="col">时段</th><th scope="col">场数</th><th scope="col">待结算</th><th scope="col">净额（元）</th></tr></thead><tbody>${byPeriod}</tbody></table></section>
+    <section><header class="ins-heading"><h3>分时段</h3><span>共 ${recordCount} 场</span></header><table class="ins-table"><thead><tr><th scope="col">时段</th><th scope="col">场数</th><th scope="col">待结算</th><th scope="col">净额（元）</th></tr></thead><tbody>${byPeriod}</tbody></table></section>${genderSection}
     <section><header class="ins-heading"><h3>每日明细</h3><span>${days.length} 个打牌日</span></header>${daily}</section>`:empty('calendar-days','本期没有牌局','这个日期范围内还没有记录。')}</div>`;
 }

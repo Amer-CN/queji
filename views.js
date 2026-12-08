@@ -32,7 +32,7 @@ function row(r){
   if(r.unseated?.length)known.push(`同桌 ${r.unseated.map(esc).join('、')}`);
   const person=known.join('<span class="sep">·</span>');
   const mon=+r.date.slice(5,7);const day=r.date.slice(-2);
-  return `<li><button class="record-row" type="button" data-action="edit" data-id="${esc(r.id)}" id="rec-${esc(r.id)}"><span class="rec-date"><b>${day}</b><small>${mon}月</small></span><span class="rec-text"><strong>${periods[r.period]||'时段未记'}场</strong><small>${person||'未记牌友'}</small>${r.note?`<small class="row-note">${esc(r.note)}</small>`:''}</span><span class="rec-net ${kind}">${r.net===null?'待结算':shortMoney(r.net)}${r.net===0?'<small>打平</small>':''}</span>${icon('chevron-right',16)}</button></li>`;
+  return `<li><button class="record-row" type="button" data-action="edit" data-id="${esc(r.id)}" id="rec-${esc(r.id)}"><span class="rec-date"><b>${day}</b><small>${mon}月</small></span><span class="rec-text"><strong>${r.period==='unknown'||!periods[r.period]?'时段未记':periods[r.period]+'场'}</strong><small>${person||'未记牌友'}</small>${r.note?`<small class="row-note">${esc(r.note)}</small>`:''}</span><span class="rec-net ${kind}">${r.net===null?'待结算':shortMoney(r.net)}${r.net===0?'<small>打平</small>':''}</span>${icon('chevron-right',16)}</button></li>`;
 }
 function entries(records,state){
   const global=state.allPending;const rows=historyRows(records,global?null:state.month,global?null:state.date,global?'pending':state.filter);
@@ -46,6 +46,6 @@ function entries(records,state){
 export function journal(records,state){
   const pending=historyRows(records,null,null,'pending');
   const p=pending[0];
-  return `${monthCover(records,state)}${p?`<section class="pending-line"><span class="pending-icon">${icon('hourglass',19)}</span><span><b>有 ${pending.length} 场待结算</b><small>${cnDate(p.date)} · ${periods[p.period]}场</small></span><div>${pending.length>1?'<button class="text-button" data-action="all-pending" type="button">查看全部</button>':''}<button class="settle" data-action="edit" data-id="${esc(p.id)}" type="button">去结算 ${icon('arrow-right',14)}</button></div></section>`:''}
+  return `${monthCover(records,state)}${p?`<section class="pending-line"><span class="pending-icon">${icon('hourglass',19)}</span><span><b>共 ${pending.length} 场待结算${(n=>n?`（本月 ${n} 场）`:'')(pending.filter(r=>String(r.date).slice(0,7)===state.today.slice(0,7)).length)}</b><small>${cnDate(p.date)} · ${p.period==='unknown'||!periods[p.period]?'时段未记':periods[p.period]+'场'}</small></span><div>${pending.length>1?'<button class="text-button" data-action="all-pending" type="button">查看全部</button>':''}<button class="settle" data-action="edit" data-id="${esc(p.id)}" type="button">去结算 ${icon('arrow-right',14)}</button></div></section>`:''}
    <div class="journal-grid">${entries(records,state)}${calendar(records,state)}</div>`;
 }

@@ -5,7 +5,7 @@ const results = { pending: '待结算', win: '赢', loss: '输', draw: '平' };
 const seats = { up: '上家', opposite: '对家', down: '下家' };
 const pad = n => String(n).padStart(2, '0');
 
-export function draftFor({ record = null, date, now = new Date(), companions = [] }) {
+export function draftFor({ record = null, date, now = new Date(), companions = [], seats: preset = {} }) {
   const net = record?.net;
   return {
     id: record?.id ?? `q-${Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join('-')}`,
@@ -13,7 +13,7 @@ export function draftFor({ record = null, date, now = new Date(), companions = [
     period: record?.period ?? 'unknown',
     result: resultKey(net),
     amount: net ? `${Math.floor(Math.abs(net) / 100)}.${pad(Math.abs(net) % 100)}` : '',
-    up: record?.seats.up ?? '', opposite: record?.seats.opposite ?? '', down: record?.seats.down ?? '',
+    up: record?.seats.up ?? preset.up ?? '', opposite: record?.seats.opposite ?? preset.opposite ?? '', down: record?.seats.down ?? preset.down ?? '',
     unseated: [...(record?.unseated ?? companions)], note: record?.note ?? '',
   };
 }
@@ -31,8 +31,8 @@ function choices(name, options) {
   return Object.entries(options).map(([value, label]) => `<label class="qe-choice"><input type="radio" name="${name}" value="${value}"><span>${label}</span></label>`).join('');
 }
 
-export function openEditor({ book, record = null, date, companions = [], choicesOfNames, checkPending = false, onSave, onDelete, trigger = document.activeElement }) {
-  const initial = draftFor({ record, date, companions });
+export function openEditor({ book, record = null, date, companions = [], seats: presetSeats = {}, choicesOfNames, pickSeat, genderOf = () => '', checkPending = false, onSave, onDelete, trigger = document.activeElement }) {
+  const initial = draftFor({ record, date, companions, seats: presetSeats });
   const dlg = document.createElement('dialog');
   dlg.className = 'qe-dialog';
   const key = `qe-${crypto.getRandomValues(new Uint32Array(1))[0]}`;
@@ -41,18 +41,14 @@ export function openEditor({ book, record = null, date, companions = [], choices
     <header class="qe-head"><h2 id="${key}-heading" tabindex="-1" autofocus></h2>
       <button type="button" class="qe-close" aria-label="关闭" title="关闭"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg></button></header>
     <div class="qe-body">
-      <div class="qe-shortdates" role="group" aria-label="快捷日期"><button type="button" data-offset="0">今天</button><button type="button" data-offset="-1">昨天</button></div>
-      <div class="qe-when"><label class="qe-field">打牌日期<input type="date" name="date" required></label>
+      <div class="qe-when"><div class="qe-datebox"><label class="qe-field">打牌日期<input type="date" name="date" required></label><div class="qe-shortdates" role="group" aria-label="快捷日期"><button type="button" data-offset="0">今天</button><button type="button" data-offset="-1">昨天</button></div></div>
         <fieldset><legend>时段</legend><div class="qe-choices">${choices('period', periods)}</div></fieldset></div>
       <fieldset><legend>本场结果</legend><div class="qe-choices qe-results">${choices('result', results)}</div>
-        <label class="qe-field qe-amount" hidden>我的净额（元）<input name="amount" type="text" inputmode="decimal" placeholder="0.00" maxlength="32"></label></fieldset>
-      <fieldset><legend>同桌座次 <small>可留空</small></legend>
-        <div class="qe-seats">${['opposite','up','down'].map(k => `<label class="qe-field qe-${k}">${seats[k]}<input name="${k}" type="text" list="${key}-names" maxlength="30" placeholder="昵称"></label>`).join('')}<div class="qe-self">我</div></div>
-        <details class="qe-unseated"><summary>只记牌友，不记座次</summary>
-          <p>记得同桌是谁，但想不起座位？最多记三位，不会猜测方位。</p>
-          <div class="qe-unseated-list">${[0,1,2].map(i => `<label class="qe-field">未排座牌友${i+1}<input name="unseated-${i}" type="text" list="${key}-names" maxlength="30" placeholder="昵称"></label>`).join('')}</div>
-        </details>
-        <datalist id="${key}-names"></datalist></fieldset>
+        <label class="qe-field qe-amount" hidden>我赢了（元）<input name="amount" type="text" inputmode="decimal" placeholder="0.00" maxlength="32"></label></fieldset>
+      <fieldset><legend>同桌 <small>点一下换人</small></legend>
+        <div class="qe-seat-buttons">${['up','opposite','down'].map(k => `<button type="button" class="qe-seat-btn" data-pick="${k}"><small>${seats[k]}</small><b></b></button><input type="hidden" name="${k}">`).join('')}</div>
+        <button type="button" class="qe-unseated-view" data-pick="unseated" hidden><b></b><small>座位未记 · 点这里改人</small></button>
+        ${[0,1,2].map(i => `<input type="hidden" name="unseated-${i}">`).join('')}</fieldset>
       <label class="qe-field">备注 <textarea name="note" rows="2" maxlength="240" placeholder="可不填"></textarea></label>
     </div>
     <footer class="qe-foot"><p class="qe-error" id="${key}-error" role="alert"></p><div class="qe-actions"><button class="qe-delete" type="button">删除本场</button><button class="qe-save" type="submit"></button></div></footer>
@@ -64,9 +60,17 @@ export function openEditor({ book, record = null, date, companions = [], choices
   del.hidden = !record || typeof onDelete !== 'function';
   for (const [name, value] of Object.entries(initial)) if (els.namedItem(name)) els.namedItem(name).value = value;
   initial.unseated.forEach((name, i) => { if (els.namedItem(`unseated-${i}`)) els.namedItem(`unseated-${i}`).value = name; });
-  const list = dlg.querySelector('datalist');
-  for (const name of choicesOfNames ?? suggestedNames(book)) list.append(new Option(name, name));
-  if(companions.length)dlg.querySelector('.qe-unseated').open=true;
+  const unseatedNames = () => [0,1,2].map(i => els.namedItem(`unseated-${i}`).value.trim()).filter(Boolean);
+  function setUnseated(names) { [0,1,2].forEach(i => { els.namedItem(`unseated-${i}`).value = names[i] ?? ''; }); }
+  for (const btn of form.querySelectorAll('[data-pick]')) btn.addEventListener('click', async () => {
+    if (typeof pickSeat !== 'function') return;
+    const seat = btn.dataset.pick;
+    const picked = await pickSeat(seat, { current: seat === 'unseated' ? '' : els.namedItem(seat).value, unseated: unseatedNames(), trigger: btn });
+    if (!picked) return;
+    if (picked.unseated) { for (const k of Object.keys(seats)) els.namedItem(k).value = ''; setUnseated(picked.unseated); }
+    else { els.namedItem(picked.seat).value = picked.name ?? ''; if (picked.name) setUnseated([]); }
+    clearError(); reflect();
+  });
   for(const button of form.querySelectorAll('[data-offset]'))button.onclick=()=>{const now=new Date();now.setDate(now.getDate()+Number(button.dataset.offset));els.date.value=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;clearError();};
   const snapshot = () => ({ ...initial, ...Object.fromEntries(new FormData(form)),
     unseated: [0,1,2].map(i => els.namedItem(`unseated-${i}`).value) });
@@ -76,12 +80,18 @@ export function openEditor({ book, record = null, date, companions = [], choices
     const result = els.result.value;
     dlg.querySelector('.qe-amount').hidden = result !== 'win' && result !== 'loss';
     save.textContent = !record ? '保存本场' : record.net === null && result !== 'pending' ? '保存结算' : '保存修改';
-    const seatedCount = Object.keys(seats).filter(k => els.namedItem(k).value.trim()).length;
-    let remaining = Math.max(0, 3 - seatedCount - [0,1,2].filter(i => els.namedItem(`unseated-${i}`).value.trim()).length);
-    for (let i = 0; i < 3; i++) {
-      const field = els.namedItem(`unseated-${i}`), name = field.value.trim();
-      field.disabled = !name && remaining === 0;
-      if (!name && !field.disabled) remaining--;
+    const amountLabel = dlg.querySelector('.qe-amount');
+    if (amountLabel.firstChild) amountLabel.firstChild.textContent = result === 'loss' ? '我输了（元）' : '我赢了（元）';
+    const loose = unseatedNames(), seated = Object.keys(seats).some(k => els.namedItem(k).value.trim());
+    const view = dlg.querySelector('.qe-unseated-view');
+    view.hidden = !loose.length || seated;
+    view.querySelector('b').textContent = loose.join(' · ');
+    dlg.querySelector('.qe-seat-buttons').hidden = loose.length > 0 && !seated;
+    for (const btn of form.querySelectorAll('.qe-seat-btn')) {
+      const name = els.namedItem(btn.dataset.pick).value.trim();
+      const g = name ? genderOf(name) : '';
+      btn.querySelector('b').textContent = name ? name + (g === 'male' ? ' ♂' : g === 'female' ? ' ♀' : '') : '点我填人';
+      btn.classList.toggle('empty', !name);
     }
   }
   function clearError() {

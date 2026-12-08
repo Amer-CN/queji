@@ -25,9 +25,9 @@ export function snapshot(storage=globalThis.localStorage){
 }
 export const legacyChanges=snap=>invoke('v2.legacyChanges',{base:snap.book.legacyBase,currentRaw:snap.legacyRaw});
 
-export function addPerson(book,name){return invoke('v2.addPerson',{book,id:randomId('p'),name});}
+export function addPerson(book,name,gender=''){return invoke('v2.addPerson',{book,id:randomId('p'),name,...(gender?{gender}:{})});}
 export function changePerson(book,id,changes={}){
-  return invoke('v2.changePerson',{book,id,...(changes.name!==undefined?{name:changes.name}:{}),...(changes.archived!==undefined?{archived:Boolean(changes.archived)}:{})});
+  return invoke('v2.changePerson',{book,id,...(changes.name!==undefined?{name:changes.name}:{}),...(changes.archived!==undefined?{archived:Boolean(changes.archived)}:{}),...(changes.gender!==undefined?{gender:changes.gender||null}:{})});
 }
 export function setPreset(book,name,people,id=randomId('t')){return invoke('v2.setPreset',{book,id,name,people});}
 export function saveNamed(book,record){

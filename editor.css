@@ -17,7 +17,7 @@
 .qe-head h2:focus { outline: none; }
 .qe-dialog button { font: inherit; border: 0; cursor: pointer; min-height: 44px; border-radius: 5px; touch-action: manipulation; user-select: none; }
 .qe-dialog button:active { filter: brightness(.92); }
-.qe-dialog :focus-visible, .qe-choice input:focus-visible + span { outline: 2px solid var(--qe-green); outline-offset: 2px; }
+.qe-dialog :focus-visible, .qe-choice input:focus-visible + span { outline: 3px solid var(--focus-color); outline-offset: 3px; }
 .qe-close { display: grid; place-items: center; width: 44px; color: var(--qe-green); background: transparent; }
 .qe-body { display: grid; gap: 20px; padding: 20px 24px; }
 .qe-dialog fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
@@ -45,7 +45,7 @@
 .qe-self { text-align: center; color: var(--qe-green); font-size: 14px; font-weight: 650; }
 .qe-unseated { margin-top: 10px; }
 .qe-unseated summary { width: fit-content; min-height: 44px; display: flex; align-items: center; color: var(--qe-green); font-size: 14px; font-weight: 600; cursor: pointer; text-underline-offset: 3px; }
-.qe-unseated summary:focus-visible { outline: 2px solid var(--qe-green); outline-offset: 2px; border-radius: 3px; }
+.qe-unseated summary:focus-visible { outline: 3px solid var(--focus-color); outline-offset: 3px; border-radius: 3px; }
 .qe-unseated p { margin: 4px 0 10px; color: var(--qe-muted); font-size: 13px; }
 .qe-unseated-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .qe-unseated-list .qe-field { font-size: 13px; }
@@ -64,3 +64,14 @@
 @media (max-width: 355px) { .qe-when { grid-template-columns: 1fr; } }
 @media (max-height: 420px) { .qe-foot { position: static; } }
 @media (forced-colors: active) { .qe-choice input:checked + span { outline: 2px solid Highlight; outline-offset: -3px; } }
+
+/* Seat buttons share the home picker. */
+.qe-seat-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.qe-dialog .qe-seat-btn{display:grid;justify-items:center;gap:1px;min-height:56px;padding:6px 4px;border:1.5px solid var(--qe-line);border-radius:10px;background:#fff;color:var(--qe-ink)}
+.qe-seat-btn small{font-size:12px;color:var(--qe-muted)}.qe-seat-btn b{font-size:15px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qe-dialog .qe-seat-btn.empty{border-style:dashed}.qe-seat-btn.empty b{font-weight:400;color:var(--qe-muted);font-size:13px}
+.qe-dialog .qe-unseated-view{display:grid;gap:2px;width:100%;min-height:56px;padding:10px 12px;text-align:left;border:1.5px dashed var(--qe-line);border-radius:10px;background:#fff;color:var(--qe-ink)}
+.qe-unseated-view small{font-size:12px;color:var(--qe-muted)}
+
+/* Date shortcuts sit under the date input. */
+.qe-datebox{display:grid;gap:8px;min-width:0}.qe-datebox .qe-shortdates{display:flex;gap:8px;margin:0}.qe-datebox .qe-shortdates button{flex:1;min-height:40px}
