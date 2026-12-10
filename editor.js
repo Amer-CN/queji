@@ -46,8 +46,8 @@ export function openEditor({ book, record = null, date, companions = [], seats: 
       <fieldset><legend>本场结果</legend><div class="qe-choices qe-results">${choices('result', results)}</div>
         <label class="qe-field qe-amount" hidden>我赢了（元）<input name="amount" type="text" inputmode="decimal" placeholder="0.00" maxlength="32"></label></fieldset>
       <fieldset><legend>同桌 <small>点一下换人</small></legend>
-        <div class="qe-seat-buttons">${['up','opposite','down'].map(k => `<button type="button" class="qe-seat-btn" data-pick="${k}"><small>${seats[k]}</small><b></b></button><input type="hidden" name="${k}">`).join('')}</div>
-        <button type="button" class="qe-unseated-view" data-pick="unseated" hidden><b></b><small>座位未记 · 点这里改人</small></button>
+        <div class="qe-seat-buttons">${['up','opposite','down'].map(k => `<button type="button" class="qe-seat-btn" data-pick="${k}"><small>${seats[k]}</small><b><span class="qe-seat-name"></span><i class="qe-seat-sex"></i></b></button><input type="hidden" name="${k}">`).join('')}</div>
+        <button type="button" class="qe-unseated-view" data-pick="unseated" hidden><b></b><small>座次不详的同桌 · 点这里改人</small></button>
         ${[0,1,2].map(i => `<input type="hidden" name="unseated-${i}">`).join('')}</fieldset>
       <label class="qe-field">备注 <textarea name="note" rows="2" maxlength="240" placeholder="可不填"></textarea></label>
     </div>
@@ -65,10 +65,11 @@ export function openEditor({ book, record = null, date, companions = [], seats: 
   for (const btn of form.querySelectorAll('[data-pick]')) btn.addEventListener('click', async () => {
     if (typeof pickSeat !== 'function') return;
     const seat = btn.dataset.pick;
-    const picked = await pickSeat(seat, { current: seat === 'unseated' ? '' : els.namedItem(seat).value, unseated: unseatedNames(), trigger: btn });
+    const knownSeats = ['up','opposite','down'].filter(position => position !== seat).map(position => els.namedItem(position).value.trim()).filter(Boolean);
+    const picked = await pickSeat(seat, { current: seat === 'unseated' ? '' : els.namedItem(seat).value, unseated: unseatedNames(), knownSeats, trigger: btn });
     if (!picked) return;
-    if (picked.unseated) { for (const k of Object.keys(seats)) els.namedItem(k).value = ''; setUnseated(picked.unseated); }
-    else { els.namedItem(picked.seat).value = picked.name ?? ''; if (picked.name) setUnseated([]); }
+    if (picked.unseated) setUnseated(picked.unseated);
+    else els.namedItem(picked.seat).value = picked.name ?? '';
     clearError(); reflect();
   });
   for(const button of form.querySelectorAll('[data-offset]'))button.onclick=()=>{const now=new Date();now.setDate(now.getDate()+Number(button.dataset.offset));els.date.value=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;clearError();};
@@ -82,15 +83,16 @@ export function openEditor({ book, record = null, date, companions = [], seats: 
     save.textContent = !record ? '保存本场' : record.net === null && result !== 'pending' ? '保存结算' : '保存修改';
     const amountLabel = dlg.querySelector('.qe-amount');
     if (amountLabel.firstChild) amountLabel.firstChild.textContent = result === 'loss' ? '我输了（元）' : '我赢了（元）';
-    const loose = unseatedNames(), seated = Object.keys(seats).some(k => els.namedItem(k).value.trim());
+    const loose = unseatedNames();
     const view = dlg.querySelector('.qe-unseated-view');
-    view.hidden = !loose.length || seated;
+    view.hidden = !loose.length;
     view.querySelector('b').textContent = loose.join(' · ');
-    dlg.querySelector('.qe-seat-buttons').hidden = loose.length > 0 && !seated;
+    dlg.querySelector('.qe-seat-buttons').hidden = false;
     for (const btn of form.querySelectorAll('.qe-seat-btn')) {
       const name = els.namedItem(btn.dataset.pick).value.trim();
       const g = name ? genderOf(name) : '';
-      btn.querySelector('b').textContent = name ? name + (g === 'male' ? ' ♂' : g === 'female' ? ' ♀' : '') : '点我填人';
+      btn.querySelector('.qe-seat-name').textContent = name || '点我填人';
+      const mark=btn.querySelector('.qe-seat-sex');mark.textContent=g==='male'?'♂':g==='female'?'♀':'';mark.hidden=!mark.textContent;
       btn.classList.toggle('empty', !name);
     }
   }
