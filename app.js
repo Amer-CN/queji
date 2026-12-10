@@ -82,6 +82,7 @@ function showPicker(html,trigger,complete,{knownSeats=[],selectedUnseated=[],rep
     if(action==='close-picker'){e.preventDefault();d.close();return}
     if(action==='select-seat'){e.preventDefault();const value=seatValue(seat,person||'');if(value)finish(value);return}
     if(action==='unseated-mode'){e.preventDefault();transferred=true;showPicker(unseatedChoices(snap.book.people,selectedUnseated),trigger,complete,{knownSeats,selectedUnseated});return}
+    if(action==='clear-unseated'){e.preventDefault();finish({unseated:[]});return}
     if(action==='toggle-unseated'){
       e.preventDefault();const on=el.getAttribute('aria-pressed')==='true',count=d.querySelectorAll('[data-action="toggle-unseated"][aria-pressed="true"]').length;
       if(!on&&count+knownSeats.length>=3){pickerError(d,'最多三位同桌牌友');return}
@@ -117,6 +118,7 @@ function choose(seat,trigger,current=trio()[seat],knownSeats=Object.values(trio(
 function chooseUnseated(selected,trigger,knownSeats=[]){return new Promise(res=>showPicker(unseatedChoices(snap.book.people,selected),trigger,res,{knownSeats,selectedUnseated:selected}))}
 function applyHome(v){if(!v)return;if(v.unseated)state.tableCompanions=v.unseated;else state.tableTrio={...trio(),[v.seat]:v.name};render()}
 const validDate=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&d>='0001-01-01'&&d<='9999-12-31';
+function nearestChartDay(svg,clientX,clientY){const matrix=svg?.getScreenCTM();if(!matrix)return null;const point=svg.createSVGPoint();point.x=clientX;point.y=clientY;const local=point.matrixTransform(matrix.inverse());let nearest=null,distance=Infinity;for(const link of svg.querySelectorAll('a[data-action="show-day"]')){const dot=link.querySelector('circle');if(!dot)continue;const dx=local.x-Number(dot.getAttribute('cx')),dy=local.y-Number(dot.getAttribute('cy')),next=dx*dx+dy*dy;if(next<distance){distance=next;nearest=link.dataset.date}}return nearest}
 function showDay(d){if(!validDate(d))return;Object.assign(state,{date:d,month:d.slice(0,7),allPending:false,filter:'all',limit:30})}
 function navigate(key){if(location.hash==='#'+key)render();else location.hash=key}
 function lookupFriend(){const [page,name]=location.hash.slice(1).split('/');if(page==='friends'&&name){try{state.friend=decodeURIComponent(name)}catch{state.friend=''}}else state.friend=''}
@@ -140,7 +142,7 @@ document.addEventListener('click',async e=>{
     if(a==='remove-preset'){await write(table.removePreset(snap.book,id),'已移除常用桌，历史不变');return}
     if(a==='home-pending'){state.allPending=true;state.limit=30;navigate('history');return}
     if(a==='month-report'){state.anchor=today();state.unit='month';navigate('report');return}
-    if(a==='show-day'){showDay(el.dataset.date);navigate('history');return}
+    if(a==='show-day'){const svg=el.closest('.period-trend svg'),date=svg?nearestChartDay(svg,e.clientX,e.clientY):el.dataset.date;showDay(date);navigate('history');return}
     if(a==='friend'){navigate('friends/'+encodeURIComponent(el.dataset.name||''));return}
     if(a==='unit')state.unit=el.dataset.unit;
     else if(a==='report-move'){const d=shiftDate(state.anchor,state.unit,Number(el.dataset.step));if(validDate(d))state.anchor=d}
