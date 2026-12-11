@@ -5,12 +5,13 @@ export {friends,report} from './insights.js';
 
 const tick = (label,n,cls) => `<div class="outcome-count"><span class="count-sign ${cls}">${label}</span><b>${n}</b><span class="count-unit">场</span></div>`;
 function monthCover(records,state){
-  const s=invoke('query.report',{records,anchor:state.month+'-01',unit:'month'}).stats;const large=Math.abs(s.net)>99999999;
+  const s=invoke('query.report',{records,anchor:state.month+'-01',unit:'month'}).stats;const large=Math.abs(s.net)>99999999,hasActivity=s.settled>0||s.pending>0;
+  if(!hasActivity)return `<section class="cover empty-month-cover" aria-label="${cnMonth(state.month)}牌局概览"><div class="cover-head"><div class="cover-intro"><div class="cover-period"><span class="date-stamp">${state.month.replace('-',' / ')}</span><span class="cover-hair"></span></div><h2 class="balance-label">本月牌局</h2></div><div class="cover-art" aria-hidden="true"></div></div><p class="cover-empty">本月还没有牌局</p></section>`;
   return `<section class="cover" aria-label="${cnMonth(state.month)}输赢总览">
     <div class="cover-head"><div class="cover-intro"><div class="cover-period"><span class="date-stamp">${state.month.replace('-',' / ')}</span><span class="cover-hair"></span></div>
     <h2 class="balance-label">${state.month===state.today.slice(0,7)?'本月':'当月'}净输赢</h2></div><div class="cover-art" aria-hidden="true"></div></div>
-    <p class="balance ${large?'long-balance':''}">${s.pending&&!s.settled?'<span aria-label="暂无已结算金额">—</span>':`<span class="currency">¥</span><span>${money(s.net)}</span>`}</p>
-    <div class="cover-counts">${tick('赢',s.wins,'win')}${tick('输',s.losses,'loss')}${tick('平',s.draws,'draw')}</div>
+    <p class="balance month-total ${large?'long-balance':''}">${s.pending&&!s.settled?'<span aria-label="暂无已结算金额">—</span>':`<span class="currency">¥</span><span>${money(s.net)}</span>`}</p>
+    <div class="cover-counts cover-outcome-bar" aria-label="本月结果统计">${tick('赢',s.wins,'win')}${tick('输',s.losses,'loss')}${tick('平',s.draws,'draw')}</div>
   </section>`;
 }
 
@@ -32,7 +33,7 @@ function row(r){
   if(r.unseated?.length)known.push(`同桌 ${r.unseated.map(esc).join('、')}`);
   const person=known.join('<span class="sep">·</span>');
   const mon=+r.date.slice(5,7);const day=r.date.slice(-2);
-  return `<li><button class="record-row" type="button" data-action="edit" data-id="${esc(r.id)}" id="rec-${esc(r.id)}"><span class="rec-date"><b>${day}</b><small>${mon}月</small></span><span class="rec-text"><strong>${r.period==='unknown'||!periods[r.period]?'时段未记':periods[r.period]+'场'}</strong><small class="record-summary">${person||'未记牌友'}</small>${r.note?`<small class="row-note">${esc(r.note)}</small>`:''}</span><span class="rec-net ${kind}">${r.net===null?'待结算':shortMoney(r.net)}${r.net===0?'<small>打平</small>':''}</span>${icon('chevron-right',16)}</button></li>`;
+  return `<li><button class="record-row" type="button" data-action="edit" data-id="${esc(r.id)}" id="rec-${esc(r.id)}"><time class="rec-date" datetime="${esc(r.date)}"><b>${day}</b><small>${mon}月</small></time><span class="rec-text"><strong>${r.period==='unknown'||!periods[r.period]?'时段未记':periods[r.period]+'场'}</strong><small class="record-summary">${person||'未记牌友'}</small>${r.note?`<small class="row-note">${esc(r.note)}</small>`:''}</span><span class="rec-net rec-status ${kind}">${r.net===null?'待结算':shortMoney(r.net)}${r.net===0?'<small>打平</small>':''}</span>${icon('chevron-right',16)}</button></li>`;
 }
 function entries(records,state){
   const global=state.allPending;const rows=historyRows(records,global?null:state.month,global?null:state.date,global?'pending':state.filter);
@@ -46,6 +47,6 @@ function entries(records,state){
 export function journal(records,state){
   const pending=historyRows(records,null,null,'pending');
   const p=pending[0];
-  return `${monthCover(records,state)}${p?`<section class="pending-line"><span class="pending-icon">${icon('hourglass',19)}</span><span><b>共 ${pending.length} 场待结算${(n=>n?`（本月 ${n} 场）`:'')(pending.filter(r=>String(r.date).slice(0,7)===state.today.slice(0,7)).length)}</b><small>${cnDate(p.date)} · ${p.period==='unknown'||!periods[p.period]?'时段未记':periods[p.period]+'场'}</small></span><div>${pending.length>1?'<button class="text-button" data-action="all-pending" type="button">查看全部</button>':''}<button class="settle" data-action="edit" data-id="${esc(p.id)}" type="button">去结算 ${icon('arrow-right',14)}</button></div></section>`:''}
-   <div class="journal-grid">${entries(records,state)}${calendar(records,state)}</div>`;
+  return `<div class="journal-view">${monthCover(records,state)}${p?`<section class="pending-line"><span class="pending-icon">${icon('hourglass',19)}</span><span><b>共 ${pending.length} 场待结算${(n=>n?`（本月 ${n} 场）`:'')(pending.filter(r=>String(r.date).slice(0,7)===state.today.slice(0,7)).length)}</b><small>${cnDate(p.date)} · ${p.period==='unknown'||!periods[p.period]?'时段未记':periods[p.period]+'场'}</small></span><div>${pending.length>1?'<button class="text-button" data-action="all-pending" type="button">查看全部</button>':''}<button class="settle" data-action="edit" data-id="${esc(p.id)}" type="button">去结算 ${icon('arrow-right',14)}</button></div></section>`:''}
+   <div class="journal-grid">${entries(records,state)}${calendar(records,state)}</div></div>`;
 }
