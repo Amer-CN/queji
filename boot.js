@@ -1,4 +1,7 @@
 import {STORAGE_KEY,TABLE_STORAGE_KEY} from './storage-keys.js';
+import runtimeConfig from './runtime-config.js';
+
+window.QUEJI_RUNTIME_CONFIG=runtimeConfig;
 
 const main=document.querySelector('#main');
 function rawBytesDownload(key,label){
@@ -35,7 +38,13 @@ try{
   const {coreInfo}=await import('./core.js');
   const core=coreInfo();
   if(core.abi!==1||core.schema!==2)throw new Error('WASM 核心版本与当前账本格式不兼容。');
-  await import('./app.js');
+  if(runtimeConfig.mode==='account'){
+    const {startAccountApp}=await import('./account-app.js');
+    await startAccountApp(runtimeConfig);
+  }else{
+    const {startApp}=await import('./app.js');
+    await startApp();
+  }
 }catch(error){
   showFailure(error);
 }

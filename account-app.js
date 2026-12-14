@@ -1,0 +1,330 @@
+import {updateAccountStatus} from './account-status.js';
+import {inspectDeviceLedger,matchesDeviceLedgerFingerprint} from './device-ledger-migration.js';
+import {canonicalPayload,payloadFromBook} from './sync-merge.js';
+
+export function createDeletionCompletion({owner,isCurrent,getSession,signOut}){
+ return async()=>{
+  if(!isCurrent())return false;
+  let result;try{result=await getSession()}catch{return false}
+  if(!isCurrent()||result?.error)return false;
+  const currentUserId=result?.data?.session?.user?.id;
+  if(currentUserId&&currentUserId!==owner.userId)return false;
+  return (await signOut({preserveUnsynced:true,expectedOwner:owner}))!==false;
+ };
+}
+
+export async function startAccountApp(config,dependencies={}){
+ const main=document.querySelector('#main'),nav=document.querySelector('.mobile-nav');
+ const auth=dependencies.auth||(await import('./auth-client.js')).createAuthClient(config);
+ const mount=dependencies.mountAuthUI||(await import('./auth-ui.js')).mountAuthUI;
+ const openStore=dependencies.openStore||(await import('./account-store.js')).openAccountStore;
+ const createRepository=dependencies.createRepository||(await import('./account-repository.js')).createAccountRepository;
+ const startBookApp=dependencies.startApp||(async options=>(await import('./app.js')).startApp(options));
+ const projectRef=new URL(config.supabaseUrl).origin;
+  let disposed=false,generation=0,active=null,forms=null,pendingLogout=null,logoutUnresolved=false,status={status:'syncing'};
+  const MIGRATION_RETRY=Symbol('migration-retry');
+ const cleanups=[];
+ document.body.classList.add('account-mode');
+  const toolbar=document.querySelector('.account-toolbar'),settingsButton=toolbar?.querySelector('[data-account-settings]');
+  if(toolbar){toolbar.hidden=false;cleanups.push(()=>{toolbar.hidden=true})}
+  const openSettings=()=>void settings(settingsButton||document.querySelector('.local-marker'));
+  settingsButton?.addEventListener('click',openSettings);if(settingsButton)cleanups.push(()=>settingsButton.removeEventListener('click',openSettings));
+ for(const file of ['auth.css','account-settings.css','feedback.css','account-mode.css']){
+  if(!document.querySelector(`link[data-account-style="${file}"]`)){const link=document.createElement('link');link.rel='stylesheet';link.href='./'+file;link.dataset.accountStyle=file;document.head.append(link)}
+ }
+ let messageTimer;
+ function message(text){const toast=document.querySelector('#toast');if(!toast)return;toast.textContent=text;toast.classList.add('visible');clearTimeout(messageTimer);messageTimer=setTimeout(()=>toast.classList.remove('visible'),3300)}
+ const authStorageKey=`queji-auth:${new URL(config.supabaseUrl).host}`;
+ function sessionOwnerIsCurrent(owner){
+  if(disposed||logoutUnresolved||active!==owner||generation!==owner.generation||owner.session?.user?.id!==owner.userId)return false;
+  return true;
+ }
+ function storedSessionOwnerIsCurrent(owner){
+  if(!auth.client)return true;
+  try{return JSON.parse(globalThis.localStorage?.getItem(authStorageKey)||'null')?.user?.id===owner.userId}catch{return false}
+ }
+ const migrationOwnerIsCurrent=owner=>sessionOwnerIsCurrent(owner)&&storedSessionOwnerIsCurrent(owner);
+ async function verifiedOwnerSnapshot(owner,expectedSessionGeneration=owner.sessionGeneration){
+  if(!migrationOwnerIsCurrent(owner))return null;
+   let result;try{result=await auth.getSession()}catch{return MIGRATION_RETRY}
+   if(!migrationOwnerIsCurrent(owner))return null;
+   const current=result?.data?.session?.user?.id,user=result?.data?.user?.id||current;
+   if(current&&current!==owner.userId||user&&user!==owner.userId)return null;
+   if(result?.error||result?.data?.verified!==true)return MIGRATION_RETRY;
+   owner.session=result.data.session;
+    let row;try{row=await owner.store.load()}catch{return MIGRATION_RETRY}
+   if(!migrationOwnerIsCurrent(owner))return null;
+   if(expectedSessionGeneration!==undefined&&row.sessionGeneration!==expectedSessionGeneration)return MIGRATION_RETRY;
+  return row;
+ }
+ function hidePrivate(){for(const dialog of document.querySelectorAll('dialog'))dialog.remove();main.replaceChildren();if(nav){nav.innerHTML='';nav.hidden=true}}
+ async function release({preserve=true}={}){
+  const old=active;active=null;if(!old)return;
+   old.cancelMigrationChoice?.();
+   if(!old.repository){old.store?.close?.();return}
+  old.app?.dispose({disposeRepository:false});
+  try{
+   await old.repository.engine?.stop?.();
+   if(!preserve&&old.store.removeLocal){
+    const state=await old.store.load();
+    await old.store.removeLocal({sessionGeneration:state.sessionGeneration,onlyIfClean:true});
+   }
+  }finally{old.app?.dispose();await old.repository.dispose()}
+ }
+ function showAuth(){
+  if(disposed||logoutUnresolved)return;forms?.destroy();hidePrivate();updateAccountStatus({message:'登录账号'});
+  const ticket=generation;
+  forms=mount({container:main,auth,config,onMessage:message,onAuthenticated:()=>void reloadSession(),
+   loadDeletionReceipts:async()=>{const {createAccountDeletion}=await import('./account-deletion.js');if(disposed||ticket!==generation||active)return [];const flow=createAccountDeletion({auth,config}),receipts=await flow.getPendingReceipts();return !disposed&&ticket===generation&&!active?receipts:[]},
+   onDeletionRecovery:async receipt=>{if(disposed||ticket!==generation||active||forms===null)return;const currentForms=forms;const {createAccountDeletion,openDeletionRecovery}=await import('./account-deletion.js');if(disposed||ticket!==generation||active||forms!==currentForms)return;const flow=createAccountDeletion({auth,config});openDeletionRecovery({config,receipt,isCurrent:()=>!disposed&&ticket===generation&&!active&&forms===currentForms,onResolved:async selected=>{if(disposed||ticket!==generation||active||forms!==currentForms)return;const cleared=await flow.clearCompleted({userId:selected.userId,operationId:selected.operationId,isCurrent:()=>!disposed&&ticket===generation&&!active&&forms===currentForms});if(disposed||ticket!==generation||active||forms!==currentForms||!cleared)return;forms?.destroy();forms=null;showAuth()}})}
+  });
+ }
+ function showUnavailable(text,expectedSession=null){
+  hidePrivate();const area=document.createElement('section');area.className='read-error';
+  const heading=document.createElement('h1');heading.textContent='需要联网读取账本';
+  const explanation=document.createElement('p');explanation.textContent=text;
+  const retry=document.createElement('button');retry.className='primary';retry.textContent='重新读取';retry.onclick=()=>void reloadSession();
+  const logout=document.createElement('button');logout.textContent='退出账号';logout.onclick=()=>void signOut({preserveUnsynced:true,expectedSession});
+  area.append(heading,explanation,retry,logout);main.append(area);updateAccountStatus({status:'unavailable'});
+ }
+ function sealChangedOwner(repository){
+  const ticket=++generation;forms?.destroy();forms=null;hidePrivate();
+  // Stop/fence A before re-reading Auth. Never sign out B or clear either copy.
+  const closing=active?.repository===repository?release({preserve:true}):repository.dispose();
+  void Promise.resolve(closing).catch(()=>{}).then(()=>{if(ticket===generation&&!disposed&&!logoutUnresolved)void reloadSession()});
+ }
+ const readLocalSession=()=>auth.client?.auth?.getSession?.()??auth.getSession();
+ const knownLocalSession=result=>!result?.error&&Object.hasOwn(result?.data||{},'session')&&(result.data.session===null||Boolean(result.data.session?.user?.id));
+ function showUnresolvedLogout(text='退出未完成，无法确认本机登录状态。本机副本已保留，确认前不能打开账号。'){
+  hidePrivate();const area=document.createElement('section');area.className='read-error';
+  const heading=document.createElement('h1');heading.textContent='退出状态待确认';
+  const explanation=document.createElement('p');explanation.textContent=text;
+  const retry=document.createElement('button');retry.textContent='重新确认本机登录状态';retry.onclick=async()=>{
+   const ticket=generation;let current;try{current=await readLocalSession()}catch{}
+   if(disposed||ticket!==generation||!logoutUnresolved)return;
+   if(!knownLocalSession(current)){message(explanation.textContent);return}
+   logoutUnresolved=false;await reloadSession();
+  };
+  area.append(heading,explanation,retry);main.append(area);updateAccountStatus({status:'unavailable',message:'退出状态待确认'});
+ }
+ async function sealUnresolvedSession(){
+  logoutUnresolved=true;const ticket=++generation;forms?.destroy();forms=null;hidePrivate();
+  try{await release({preserve:true})}catch{}
+  if(ticket===generation&&!disposed)showUnresolvedLogout();
+ }
+ async function signOut({preserveUnsynced=false,expectedOwner=null,expectedSession=null}={}){
+  const previous=active,startGeneration=generation,capturedSession=expectedSession||previous?.session||null;
+  const ownerIsCurrent=()=>!disposed&&active===previous&&generation===startGeneration&&(!expectedOwner||(active===expectedOwner&&generation===expectedOwner.generation));
+  if(pendingLogout||logoutUnresolved||!ownerIsCurrent())return false;
+  if(!capturedSession?.user?.id||!capturedSession.access_token||!capturedSession.refresh_token){
+   logoutUnresolved=true;const ticket=++generation;forms?.destroy();forms=null;hidePrivate();
+   if(ticket===generation&&!disposed){showUnresolvedLogout('退出未完成，无法确认当前账号。本机副本已保留，确认前不能调用退出。');message('退出未完成，无法确认当前账号。本机副本已保留。')}
+   return false;
+  }
+  let settle;const operation={owner:previous,settled:new Promise(resolve=>{settle=resolve})};pendingLogout=operation;
+  try{
+   let result;try{result=await auth.signOut({scope:'local',expectedSession:capturedSession})}catch{}finally{settle()}
+   if(!ownerIsCurrent())return false;
+   let current;try{current=await readLocalSession()}catch{}
+   if(!ownerIsCurrent())return false;
+   if(!knownLocalSession(current)){
+    logoutUnresolved=true;const ticket=++generation;forms?.destroy();forms=null;hidePrivate();
+    try{await release({preserve:true})}catch{}
+    if(ticket===generation&&!disposed){showUnresolvedLogout();message('退出未完成，无法确认本机登录状态，本机副本已保留。')}
+    return false;
+   }
+   const session=current.data.session;
+   if(session){
+    if(session.user.id===previous?.userId){previous.session=session;message('退出未完成，当前账号仍保持打开，本机副本已保留。');return false}
+    // The SDK belongs to B now: seal A, preserve both caches, and never sign out B.
+    if(pendingLogout===operation)pendingLogout=null;
+    const ticket=++generation;hidePrivate();try{await release({preserve:true})}catch{}
+    if(ticket===generation&&!disposed)await reloadSession();return false;
+   }
+   const remoteConfirmed=Boolean(result&&Object.hasOwn(result,'error')&&!result.error);
+   const ticket=++generation;hidePrivate();let cacheCleared=true;
+   try{await release({preserve:preserveUnsynced})}catch{cacheCleared=false}
+   if(ticket!==generation||disposed)return false;
+   const warning=remoteConfirmed?'':'本机已退出；服务器会话撤销未确认，其他设备可能仍保持登录。';
+   if(!cacheCleared){logoutUnresolved=true;showUnresolvedLogout('本机已退出，但本机副本清理未能确认。为保护数据，账号页面已锁定；请重新读取确认后再继续。');message(warning?warning+' 本机副本未能确认清除。':'已退出账号，但本机副本未能确认清除。');return true}
+   showAuth();if(warning)message(warning);return true;
+  }finally{if(pendingLogout===operation)pendingLogout=null}
+ }
+ async function backup(trigger){if(!active)return;const a=active;const {openAccountBackup}=await import('./account-backup.js');if(a!==active)return;openAccountBackup({repository:a.repository,api:a.api,sync:a.repository.engine,trigger,onUpdated:next=>a.repository.publish(next),onMessage:message})}
+ async function conflict(trigger){if(!active)return;const a=active,snapshot=await a.repository.load();const {openSyncConflict}=await import('./sync-conflict.js');if(a!==active)return;openSyncConflict({snapshot,repository:a.repository,trigger,onUpdated:next=>a.repository.publish(next),onMessage:message})}
+  async function settings(trigger){
+   if(logoutUnresolved){showUnresolvedLogout();return}if(!active){showAuth();return}const a=active;if(a.starting){message('请先完成账号账本核对，再打开账号设置。');return}const ticket=generation,repository=a.repository,userId=a.userId,isCurrent=()=>!disposed&&active===a&&active.repository===repository&&active.userId===userId&&generation===ticket&&a.generation===ticket;const {openAccountSettings}=await import('./account-settings.js');if(!isCurrent())return;
+  openAccountSettings({auth,repository,session:a.session,expectedUserId:userId,isCurrent,onSessionUpdated:session=>{if(isCurrent()&&session?.user?.id===userId)a.session=session},status,getStatus:()=>status,trigger,onMessage:message,onLogout:options=>signOut({...options,expectedOwner:a}),onBackup:backup,onConflict:conflict,
+   onFeedback:async button=>{const {openFeedback}=await import('./feedback.js');if(a!==active)return;openFeedback({api:a.api,trigger:button,appVersion:'1.1.0',onMessage:message,getDiagnostics:()=>({appVersion:'1.1.0',platform:innerWidth<600?'phone':'desktop',syncStatus:status.status,online:navigator.onLine,protocolVersion:1})})},
+   onDelete:async button=>{const ticket=generation,repository=a.repository,userId=a.userId,isCurrent=()=>!disposed&&active===a&&active.repository===repository&&active.userId===userId&&generation===ticket&&a.generation===ticket;const {openAccountDeletion}=await import('./account-deletion.js');if(!isCurrent())return;openAccountDeletion({auth,repository,expectedUserId:userId,isCurrent,config,trigger:button,onMessage:message,onDeleted:createDeletionCompletion({owner:a,isCurrent,getSession:()=>auth.client.auth.getSession(),signOut})})}
+  });
+ }
+ const migrationTerminal=status=>['complete','kept_account','kept_cloud'].includes(status);
+ const cleanMigrationAccount=row=>{
+  const empty={version:2,people:[],presets:[],records:[]},bookEmpty=canonicalPayload(payloadFromBook(row.book))===canonicalPayload(empty);
+  const baselineEmpty=row.remoteKnown===false?row.baselinePayload===null:row.remoteKnown===true&&row.baselinePayload!==null&&canonicalPayload(row.baselinePayload)===canonicalPayload(empty);
+  return bookEmpty&&baselineEmpty&&!row.dirty&&!row.pendingOperation&&!row.conflicts&&!row.deviceMigration&&row.serverRevision===null&&row.epoch===null;
+ };
+ function matchingMigration(row,journal,userId){
+  const marker=row.deviceMigration,operation=row.pendingOperation;
+  if(!marker)return !operation?.migration;
+  if(!journal||journal.userId!==userId||journal.sourceHash!==marker.sourceHash||journal.sourceVersion!==marker.sourceVersion||journal.status!==marker.status||journal.operationId!==marker.operationId)return false;
+    if(['prepared','sent'].includes(marker.status)){
+    const sent=marker.status==='sent';
+    if(!operation||operation.migration!==true||operation.kind!=='commit'||operation.operationId!==marker.operationId||operation.sourceHash!==marker.sourceHash||operation.sourceVersion!==marker.sourceVersion||operation.sent!==sent||operation.localGeneration!==marker.seedGeneration||(!sent&&row.localGeneration!==marker.seedGeneration)||operation.baseRevision!==null||operation.baseEpoch!==null||!/^[0-9a-f]{64}$/.test(operation.payloadHash||''))return false;
+   try{return canonicalPayload(payloadFromBook(operation.payload))===operation.canonicalPayload}catch{return false}
+  }
+  if(marker.status==='conflict')return !operation&&row.conflicts?.operationId===marker.operationId&&row.conflicts?.sourceHash===marker.sourceHash;
+  return migrationTerminal(marker.status)&&!operation?.migration;
+ }
+ async function migrationChoice(owner,{sourceChanged=false,cloudPresent=false,account,journal}={}){
+  const ticket=owner.generation,isCurrent=()=>migrationOwnerIsCurrent(owner)&&generation===ticket;
+  if(!isCurrent())return 'stale';
+  if(!account||!journal)return 'stale';
+  if(!journal||journal.userId!==owner.userId||account.deviceMigration||!['claimed','source_changed'].includes(journal.status))throw new Error('首次同步状态已更改，请重新读取。');
+  const area=document.createElement('section');area.className='read-error device-migration-choice';
+  const heading=document.createElement('h1');heading.textContent='旧本机账本不会自动导入';
+  const explanation=document.createElement('p');explanation.textContent=sourceChanged?'本机账本来源已更改，原始副本已保留。请选择本次如何继续。':cloudPresent?'此账号已有云端账本，请明确选择继续使用账号。本机旧账本仍保留在此设备。':'此账号已有本机改动，旧本机账本不会自动导入。';
+  const keep=document.createElement('button');keep.className='primary';keep.textContent=cloudPresent?'继续账号（不导入旧本机账本）':'继续使用账号';
+  const later=document.createElement('button');later.textContent='稍后';
+  const notice=document.createElement('p');notice.setAttribute('role','status');
+  area.append(heading,explanation,keep,later,notice);main.replaceChildren(area);
+  return new Promise(resolve=>{
+    let finished=false;const finish=value=>{if(finished)return;finished=true;if((value?.kind==='ordinary'||value?.kind==='later')&&isCurrent())owner.migrationFence=false;if(owner.cancelMigrationChoice===cancel)owner.cancelMigrationChoice=null;area.remove();resolve(value)},cancel=()=>finish('stale');owner.cancelMigrationChoice=cancel;
+   keep.onclick=async()=>{
+    if(!isCurrent())return finish('stale');keep.disabled=true;later.disabled=true;
+    try{const latest=await verifiedOwnerSnapshot(owner,account.sessionGeneration);if(latest===MIGRATION_RETRY&&isCurrent()){notice.textContent='暂时无法安全确认当前账号，请检查网络后重试。';keep.disabled=false;later.disabled=false;return}if(!latest||!isCurrent())return finish('stale');if(latest.localGeneration!==account.localGeneration)throw new Error('账号账本已更改，请重新读取。');const result=await owner.store.keepDeviceMigration({userId:owner.userId,sourceHash:journal.sourceHash,expectedJournalStatus:journal.status,expectedGeneration:account.localGeneration,sessionGeneration:account.sessionGeneration,isCurrent});if(!isCurrent())return finish('stale');if(result!=='kept_account')throw new Error('账号账本或首次同步状态已更改，请重新读取。');finish({kind:'ordinary'})}catch(error){if(!isCurrent())return finish('stale');notice.textContent=error.message;keep.disabled=false;later.disabled=false}
+   };
+   later.onclick=async()=>{const latest=await verifiedOwnerSnapshot(owner,account.sessionGeneration);if(latest===MIGRATION_RETRY&&isCurrent()){notice.textContent='暂时无法安全确认当前账号，请检查网络后重试。';keep.disabled=false;later.disabled=false;return}if(!latest||!isCurrent()||latest.localGeneration!==account.localGeneration)return finish('stale');finish(journal.status==='source_changed'?{kind:'later',sessionGeneration:account.sessionGeneration,sourceHash:journal.sourceHash}:{kind:'ordinary'})};
+  });
+ }
+ async function prepareDeviceMigration(owner){
+  const ticket=owner.generation,isCurrent=()=>migrationOwnerIsCurrent(owner)&&generation===ticket;
+  const context=await owner.store.loadMigrationContext();if(!isCurrent())return 'stale';
+  let row=context.account,journal=context.deviceMigration;
+  owner.sessionGeneration=row.sessionGeneration;
+  if(journal&&journal.userId!==owner.userId){owner.migrationFence=false;message('此设备的旧本机账本已由其他账号处理，本次仅打开当前账号。');return {kind:'ordinary'}}
+  if(!matchingMigration(row,journal,owner.userId))throw new Error('首次同步记录与待确认操作不一致，本机副本已保留。请重新读取后核对。');
+  if(row.deviceMigration){if(['prepared','sent','conflict'].includes(row.deviceMigration.status)){owner.migrationFence=true;return {kind:row.deviceMigration.status==='conflict'?'conflict':'resume'}}owner.migrationFence=false;return {kind:'ordinary'}}
+  if(journal&&migrationTerminal(journal.status)){owner.migrationFence=false;return {kind:'ordinary'}}
+  owner.migrationFence=true;
+  if(journal?.status==='source_changed')return migrationChoice(owner,{sourceChanged:true,account:row,journal});
+  if(journal&&journal.status!=='claimed')throw new Error('首次同步记录不完整，本机副本已保留。');
+   const verifiedBefore=await verifiedOwnerSnapshot(owner,row.sessionGeneration);if(verifiedBefore===MIGRATION_RETRY)throw new Error('暂时无法安全确认当前账号，请检查网络后重试。');if(!verifiedBefore)return 'stale';
+   const inspected=await inspectDeviceLedger();if(!isCurrent())return 'stale';
+   const afterInspection=await verifiedOwnerSnapshot(owner,row.sessionGeneration);if(afterInspection===MIGRATION_RETRY)throw new Error('暂时无法安全确认当前账号，请检查网络后重试。');if(!afterInspection)return 'stale';
+   if(afterInspection.localGeneration!==row.localGeneration){row=afterInspection;if(journal?.status==='claimed')return migrationChoice(owner,{account:row,journal});owner.migrationFence=false;return {kind:'ordinary'}}
+  if(inspected.status!=='ready'){owner.migrationFence=false;if(inspected.status==='blocked')message('旧本机账本暂不能导入，原始数据已保留。本次继续使用账号。');return {kind:'ordinary'}}
+  const claim=await owner.store.claimDeviceMigration({userId:owner.userId,sourceHash:inspected.sourceHash,sourceVersion:inspected.sourceVersion,expectedGeneration:row.localGeneration,sessionGeneration:row.sessionGeneration,isCurrent});if(!isCurrent()||claim==='stale')return 'stale';
+   if(claim==='other_owner'){owner.migrationFence=false;return {kind:'ordinary'}}
+  if(claim==='source_changed')return migrationChoice(owner,{sourceChanged:true,account:row,journal:{...journal,status:'source_changed',userId:owner.userId}});
+  if(!['claimed','resume'].includes(claim))throw new Error('首次同步状态已更改，请重新读取。');
+  if(!journal)journal={version:1,userId:owner.userId,sourceHash:inspected.sourceHash,sourceVersion:inspected.sourceVersion,status:'claimed',operationId:null};
+  if(!cleanMigrationAccount(row))return migrationChoice(owner,{account:row,journal});
+   const latest=await verifiedOwnerSnapshot(owner,row.sessionGeneration);if(latest===MIGRATION_RETRY)throw new Error('暂时无法安全确认当前账号，请检查网络后重试。');if(!latest)return 'stale';
+  if(latest.localGeneration!==row.localGeneration)return migrationChoice(owner,{account:latest,journal});
+  if(!matchesDeviceLedgerFingerprint({fingerprint:inspected.fingerprint})){
+   const changed=await inspectDeviceLedger();if(!isCurrent())return 'stale';
+   if(changed.status==='ready'&&changed.sourceHash!==inspected.sourceHash){const changedClaim=await owner.store.claimDeviceMigration({userId:owner.userId,sourceHash:changed.sourceHash,sourceVersion:changed.sourceVersion,expectedGeneration:latest.localGeneration,sessionGeneration:latest.sessionGeneration,isCurrent});if(!isCurrent()||changedClaim==='stale')return 'stale';return migrationChoice(owner,{sourceChanged:true,account:latest,journal:{...journal,status:'source_changed'}})}
+   if(changed.status!=='ready'){owner.migrationFence=false;message('本机账本来源已更改或无法校验，未自动导入。将继续使用当前账号；如需迁移，请先检查或恢复本机账本。');return {kind:'ordinary'}}
+   throw new Error('本机账本来源已更改，原始数据已保留。请重新读取。');
+  }
+  const remote=await owner.api.getBook();const afterPreflight=await verifiedOwnerSnapshot(owner,row.sessionGeneration);if(afterPreflight===MIGRATION_RETRY)throw new Error('暂时无法安全确认当前账号，请检查网络后重试。');if(!afterPreflight)return 'stale';
+  if(afterPreflight.localGeneration!==row.localGeneration)return migrationChoice(owner,{account:afterPreflight,journal});
+  if(remote!==null)return migrationChoice(owner,{cloudPresent:true,account:afterPreflight,journal});
+  row=await owner.store.markRemoteAbsent({expectedGeneration:afterPreflight.localGeneration,sessionGeneration:afterPreflight.sessionGeneration,isCurrent});if(!isCurrent())return 'stale';
+  const afterAbsent=await verifiedOwnerSnapshot(owner,row.sessionGeneration);if(afterAbsent===MIGRATION_RETRY)throw new Error('暂时无法安全确认当前账号，请检查网络后重试。');if(!afterAbsent)return 'stale';
+   let seeded;try{seeded=await owner.store.seedDeviceMigration({sourceHash:inspected.sourceHash,sourceVersion:inspected.sourceVersion,payload:inspected.payload,fingerprint:inspected.fingerprint,expectedGeneration:afterAbsent.localGeneration,sessionGeneration:afterAbsent.sessionGeneration,isCurrent})}catch(error){if(error?.code==='payload-too-large'){owner.migrationFence=false;message('本机账本超过账号迁移容量限制，原始数据已保留。');return {kind:'ordinary'}}if(/本机账本来源已更改/.test(error?.message||'')){
+    const changedJournal=await owner.store.markMigrationSourceChanged({userId:owner.userId,sourceHash:journal.sourceHash,sourceVersion:journal.sourceVersion,expectedGeneration:afterAbsent.localGeneration,sessionGeneration:afterAbsent.sessionGeneration,isCurrent});if(!isCurrent())return 'stale';if(changedJournal!=='source_changed')throw new Error('首次同步状态已更改，请重新读取后核对。');
+    return migrationChoice(owner,{sourceChanged:true,account:afterAbsent,journal:{...journal,status:'source_changed'}});
+   }throw error}if(!isCurrent()||seeded?.status==='stale')return 'stale';
+  return {kind:'resume'};
+ }
+ async function showMigrationConflict(owner){
+    const ticket=owner.generation,isCurrent=()=>migrationOwnerIsCurrent(owner)&&generation===ticket;
+   const snapshot=await owner.repository.load();if(!isCurrent())return;
+  if(snapshot.deviceMigration?.status!=='conflict'||!snapshot.conflicts)return;
+  const {openSyncConflict}=await import('./sync-conflict.js');if(!isCurrent())return;
+  openSyncConflict({snapshot,repository:owner.repository,onUpdated:resolved=>{
+   if(isCurrent()&&(resolved.deviceMigration===null||migrationTerminal(resolved.deviceMigration?.status)))owner.migrationFence=false;
+  }});
+ }
+ async function activate(result,ticket){
+  if(logoutUnresolved)return;
+  const data=result?.data||{},session=data.session;
+  if(result?.error||!session){await release();if(ticket===generation)showAuth();return}
+  const user=data.user||session.user;if(!user?.id){showAuth();return}
+  if(!active?.starting){if(active?.userId===user.id){active.session=session;active.generation=ticket;return}}
+  await release();if(ticket!==generation||disposed)return;
+  forms?.destroy();forms=null;hidePrivate();updateAccountStatus({status:'syncing'});
+    let store,repository,owner;
+    try{
+     store=await openStore({indexedDB:globalThis.indexedDB,projectRef,userId:user.id});
+     const cached=data.verified?null:await store.load();
+    if(ticket!==generation||disposed){store.close();return}
+    if(!data.verified&&!(data.offline&&cached.remoteKnown)){store.close();showUnavailable('此设备还没有可用的账号副本。请联网验证登录并下载账本后使用。',session);return}
+    const apiClient=dependencies.createDataClient?dependencies.createDataClient({config,auth,ownerId:user.id}):(await import('./owner-data-client.js')).createOwnerDataClient({config,auth,ownerId:user.id});
+    const api=dependencies.createApi?dependencies.createApi(apiClient):(await import('./cloud-api.js')).createCloudApi({supabaseClient:apiClient});
+    if(ticket!==generation||disposed){store.close();return}
+    owner={userId:user.id,generation:ticket,session,store,repository:null,api,app:null,starting:true};active=owner;
+     repository=await createRepository({store,api,isCurrent:()=>owner.migrationFence?migrationOwnerIsCurrent(owner):sessionOwnerIsCurrent(owner),onState:next=>{
+     if(disposed||(active?active.repository!==repository:ticket!==generation))return;status=next;updateAccountStatus(next);
+     if(next.code==='owner_changed'||next.status==='owner_changed'){sealChangedOwner(repository)}
+     else if(next.code==='forbidden'||next.error?.code==='forbidden'){generation++;hidePrivate();void release().then(showAuth)}
+    }});
+    owner.repository=repository;
+    if(!sessionOwnerIsCurrent(owner)||ticket!==generation){await repository.dispose();return}
+       if(data.verified){
+      let decision=await prepareDeviceMigration(owner);if(!sessionOwnerIsCurrent(owner)||ticket!==generation||decision==='stale')return;
+      let synchronized=await repository.engine.start();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
+     if(decision.kind==='later'){synchronized=await repository.engine.resumeMigrationLater({sessionGeneration:decision.sessionGeneration,sourceHash:decision.sourceHash});if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return}
+      if(synchronized.reason==='source_changed'){
+       const current=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
+       decision=await migrationChoice(owner,{sourceChanged:true,account:current,journal:{userId:owner.userId,sourceHash:synchronized.sourceHash,status:'source_changed'}});if(!sessionOwnerIsCurrent(owner)||ticket!==generation||decision==='stale')return;
+       synchronized=decision.kind==='later'?await repository.engine.resumeMigrationLater({sessionGeneration:decision.sessionGeneration,sourceHash:decision.sourceHash}):await repository.engine.kick();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
+      }
+       const fetched=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;if(!fetched.remoteKnown)throw new Error('尚未取得云端账本，请联网后重试。');if(fetched.deviceMigration&&migrationTerminal(fetched.deviceMigration.status)&&fetched.sessionGeneration===owner.sessionGeneration&&migrationOwnerIsCurrent(owner))owner.migrationFence=false;
+     }
+     owner.app=await startBookApp({repository,account:{onSettings:settings,onBackup:backup}});
+     if(!sessionOwnerIsCurrent(owner)||ticket!==generation){owner.app?.dispose();return}
+     owner.starting=false;if(nav)nav.hidden=false;
+     if(!data.verified&&data.offline&&cached.remoteKnown){await repository.engine.start();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return}
+     if(data.verified){const latest=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;if(latest.deviceMigration?.status==='conflict')await showMigrationConflict(owner)}
+   }catch(error){
+   if(active?.repository===repository)active=null;
+   if(repository)await repository.dispose();else store?.close();
+   if(ticket===generation&&!disposed)showUnavailable(error.message||'云端暂不可用，本机数据已保留。',session);
+  }
+ }
+ async function reloadSession(){if(logoutUnresolved||disposed)return;const ticket=++generation;try{const result=await auth.getSession();if(ticket!==generation||disposed)return;await activate(result,ticket)}catch(error){if(ticket===generation&&!disposed)showUnavailable('暂时无法验证账号，请检查网络后重试。')}}
+ const marker=document.querySelector('.local-marker');
+ if(marker){marker.setAttribute('role','button');marker.tabIndex=0;const click=()=>void settings(marker);const key=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();click()}};marker.addEventListener('click',click);marker.addEventListener('keydown',key);cleanups.push(()=>{marker.removeEventListener('click',click);marker.removeEventListener('keydown',key)})}
+ const unsubscribe=auth.onAuthStateChange((event,session)=>{
+  if(disposed||logoutUnresolved||event==='INITIAL_SESSION'||event==='PASSWORD_RECOVERY')return;
+  if(pendingLogout){
+   if(session?.user?.id&&session.user.id!==pendingLogout.owner?.userId){
+    const operation=pendingLogout,ticket=++generation;hidePrivate();void release({preserve:true}).catch(()=>{}).then(async()=>{
+     // The captured logout keeps its storage owner fence until its SDK call settles.
+     // Preserve both copies and wait before reading the replacement account.
+     await operation.settled;if(ticket===generation&&!disposed)void reloadSession();
+    });
+   }else if(session?.user?.id&&active===pendingLogout.owner)active.session=session;
+   return;
+  }
+    if(event==='SIGNED_OUT'||event==='USER_DELETED'){
+    const observedGeneration=generation;
+     void Promise.resolve().then(readLocalSession).then(async result=>{
+      if(disposed||observedGeneration!==generation)return;
+      if(!knownLocalSession(result)){await sealUnresolvedSession();return}
+     const current=result.data.session;
+     if(current){if(active?.userId===current.user.id){active.session=current;return}void reloadSession();return}
+     const ticket=++generation;hidePrivate();void release().catch(()=>{}).then(()=>{if(ticket===generation&&!disposed&&!active)showAuth()});
+     }).catch(async()=>{if(disposed||observedGeneration!==generation)return;await sealUnresolvedSession()});
+    return;
+   }
+  if(!active||active.userId!==session?.user?.id)void reloadSession();
+  else if(session?.user?.id===active.userId)active.session=session;
+ });
+ await reloadSession();
+ return {auth,async dispose(){if(disposed)return;disposed=true;generation++;forms?.destroy();unsubscribe?.();clearTimeout(messageTimer);for(const fn of cleanups)fn();await release();hidePrivate()}};
+}

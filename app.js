@@ -8,6 +8,10 @@ import {tableDashboard,seatChoices,unseatedChoices,lastTrio,defaultTrio} from '.
 import {directoryPage} from './directory.js';
 import {openTableBackup,downloadJSON} from './table-backup.js';
 
+export async function startApp({repository,account=null}={}){
+if(!repository){const {createLocalRepository}=await import('./local-repository.js');repository=createLocalRepository()}
+let alive=true,loadSequence=0;const controller=new AbortController();
+const listen=(target,name,handler)=>target.addEventListener(name,handler,{signal:controller.signal});
 const main=document.querySelector('#main'),toast=document.querySelector('#toast');
 const tabs={table:['桌边','notebook-pen'],history:['牌局','book-open-text'],friends:['牌友','users-round'],report:['复盘','chart-no-axes-column-increasing']};
 const today=()=>localISO(new Date());
@@ -15,11 +19,12 @@ const state={today:today(),month:today().slice(0,7),date:null,filter:'all',limit
 const trio=()=>state.tableTrio??defaultTrio(table.namedBook(snap.book).records);
 const route=()=>{const tab=location.hash.slice(1).split('/')[0];return Object.hasOwn(tabs,tab)?tab:'table'};
 let store,snap,problem='',offlineReady=false,timer,legacyDownloaded=false,picker=null;
-function load(){try{store=window.localStorage;snap=table.snapshot(store);problem=''}catch(e){snap=null;problem=e.message||'无法读取本机账本'}}
-function announce(msg){toast.textContent=msg;toast.classList.add('visible');clearTimeout(timer);timer=setTimeout(()=>toast.classList.remove('visible'),3300)}
+async function load(){const token=++loadSequence;try{const next=await repository.load();if(!alive||token!==loadSequence)return;store=repository.storage;snap=next;problem=''}catch(e){if(alive&&token===loadSequence){snap=null;problem=e.message||'无法读取账本'}}}
+function announce(msg){if(!alive)return;toast.textContent=msg;toast.classList.add('visible');clearTimeout(timer);timer=setTimeout(()=>toast.classList.remove('visible'),3300)}
 function migration(){return snap.raw===null&&Boolean(snap.legacyRaw)&&snap.book.records.length>0}
 function heading(tab){return `<div class="page-head"><h1>${tabs[tab][0]}</h1>${tab==='friends'?'<button class="text-button" data-action="directory">管理牌友</button>':'<button class="primary" data-action="new">记一场</button>'}</div>`}
 function render(){
+  if(!alive)return;
   state.today=today();const tab=route();document.title=tabs[tab][0]+' · 雀迹';
   document.querySelector('.mobile-nav').innerHTML=Object.entries(tabs).map(([key,[label,glyph]])=>`<a href="#${key}" ${key===tab?'aria-current="page"':''}>${icon(glyph,21)}<span>${label}</span></a>`).join('');
   if(!snap){main.innerHTML=`<section class="read-error" role="alert"><h1>账本暂时无法读取</h1><p>${esc(problem)}</p><button data-action="rescue">备份与恢复</button></section>`;return}
@@ -31,17 +36,17 @@ function render(){
   if(tab==='report')main.innerHTML=heading(tab)+report(rs,{...state,people:book.people});
   if(snap.legacyChanges.length)main.insertAdjacentHTML('afterbegin','<aside class="legacy-conflict"><b>首版页面另有更改</b><button data-action="backup">查看差异与备份</button></aside>');
 }
-function accept(next,msg){snap=next;problem='';render();if(msg)announce(msg)}
-async function write(next,msg,base=snap){const saved=await table.commitExclusive(store,base,next);accept(saved,msg)}
-function backup(trigger){if(!snap){rescue(trigger);return}openTableBackup({store,initial:snap,offlineReady,trigger,onUpdated:s=>accept(s,'已更新本机账本')})}
+function accept(next,msg){if(!alive)return;snap=next;problem='';render();if(msg)announce(msg)}
+async function write(next,msg,base=snap){if(!alive)throw new Error('账本已关闭，请重新登录。');const saved=await repository.commit(base,next);if(!alive)throw new Error('账本已关闭。');accept(saved,msg)}
+function backup(trigger){if(account){Promise.resolve(account.onBackup?.(trigger)||account.onSettings?.(trigger)).catch(error=>announce(error.message));return}if(!snap){rescue(trigger);return}openTableBackup({store,initial:snap,offlineReady,trigger,onUpdated:s=>accept(s,'已更新本机账本')})}
 function rescue(trigger){if(!store){announce('本机存储不可用，请先检查浏览器权限。');return}openTableBackup({store,initial:null,offlineReady,trigger,onUpdated:s=>accept(s,'已按确认恢复本机账本')})}
-function edit(trigger,id=null,companions=[],seats={}){
+async function edit(trigger,id=null,companions=[],seats={}){
   if(!snap||snap.legacyChanges.length){backup(trigger);return}
   const base=snap,view=table.namedBook(base.book),record=id?view.records.find(r=>r.id===id):null,originalRecord=record?JSON.stringify(record):null;
-  if(id&&!record){load();render();announce('原场已不存在');return}
+  if(id&&!record){await load();render();announce('原场已不存在');return}
   openEditor({book:view,record,companions,seats,choicesOfNames:base.book.people.filter(p=>!p.archived).map(p=>p.name),checkPending:true,genderOf:n=>snap.book.people.find(p=>p.name===n)?.gender||'',pickSeat:(seat,{current,unseated,knownSeats=[],trigger:t})=>seat==='unseated'?chooseUnseated(unseated,t,knownSeats):choose(seat,t,current,knownSeats,unseated),trigger,date:!id&&route()==='history'&&state.date?state.date:today(),
     async onSave(r,match){
-      const latest=table.snapshot(store);
+      const latest=await repository.refresh();if(!alive)throw new Error('账本已关闭。');
       if(record){const current=table.namedBook(latest.book).records.find(item=>item.id===record.id);if(!current||JSON.stringify(current)!==originalRecord)throw new Error('原场已在其他页面更改或删除；当前输入保留，请重新打开后再编辑。')}
       snap=latest;
       const next=match?table.settle(latest.book,match,r.net):table.saveNamed(latest.book,r);
@@ -49,7 +54,7 @@ function edit(trigger,id=null,companions=[],seats={}){
       if(route()==='table'&&!record){state.tablePersonId=null;state.tableSeat=Object.keys(r.seats).find(k=>r.seats[k])||'up'}
       if(!record&&route()==='history'){state.month=r.date.slice(0,7);state.date=r.date;state.filter='all';state.allPending=false}render();},
     async onDelete(rid){
-      const latest=table.snapshot(store),current=table.namedBook(latest.book).records.find(item=>item.id===rid);
+      const latest=await repository.refresh();if(!alive)throw new Error('账本已关闭。');const current=table.namedBook(latest.book).records.find(item=>item.id===rid);
       if(!current||JSON.stringify(current)!==originalRecord)throw new Error('原场已在其他页面更改或删除；当前未删除。');
       snap=latest;await write(table.removeGame(latest.book,rid),'本场已删除',latest);
     }
@@ -122,11 +127,11 @@ function nearestChartDay(svg,clientX,clientY){const matrix=svg?.getScreenCTM();i
 function showDay(d){if(!validDate(d))return;Object.assign(state,{date:d,month:d.slice(0,7),allPending:false,filter:'all',limit:30})}
 function navigate(key){if(location.hash==='#'+key)render();else location.hash=key}
 function lookupFriend(){const [page,name]=location.hash.slice(1).split('/');if(page==='friends'&&name){try{state.friend=decodeURIComponent(name)}catch{state.friend=''}}else state.friend=''}
-document.addEventListener('click',async e=>{
+listen(document,'click',async e=>{
   const el=e.target.closest('[data-action]');if(!el||el.closest('dialog'))return;
   const {action:a,id,seat,person}=el.dataset;
   try{
-    if(a==='backup'||a==='rescue'){backup(el);return}if(!snap)return;
+    if(a==='account'){account?.onSettings?.(el);return}if(a==='backup'||a==='rescue'){backup(el);return}if(!snap)return;
     if(a==='export-legacy'){if(snap.legacyRaw!==null){downloadJSON(snap.legacyRaw,'雀迹-首版原始备份.json');legacyDownloaded=true;render()}return}
     if(a==='migrate'){if(legacyDownloaded)await write(snap.book,'原账已保留');return}
     if(a==='new'){edit(el,null,state.tableCompanions||[],trio());return}
@@ -156,17 +161,21 @@ document.addEventListener('click',async e=>{
     if(a==='day'&&state.date)main.querySelector('.records-section')?.scrollIntoView({block:'start'});
   }catch(err){announce(err.message||'操作未完成')}
 });
-document.addEventListener('change',e=>{const f=e.target.dataset.field,v=e.target.value;if(f==='filter')Object.assign(state,{filter:v,allPending:false,limit:30});else if(f==='report-date'){if(validDate(v))state.anchor=v;else if(v==='')state.anchor=today();else return}else if(f==='friend-seat')state.seat=v;else if(f==='friend-sort')state.sort=v;else return;render()});
-document.addEventListener('submit',async e=>{
+listen(document,'change',e=>{const f=e.target.dataset.field,v=e.target.value;if(f==='filter')Object.assign(state,{filter:v,allPending:false,limit:30});else if(f==='report-date'){if(validDate(v))state.anchor=v;else if(v==='')state.anchor=today();else return}else if(f==='friend-seat')state.seat=v;else if(f==='friend-sort')state.sort=v;else return;render()});
+listen(document,'submit',async e=>{
   const f=e.target.closest('[data-directory-form]');if(!f)return;e.preventDefault();f.querySelectorAll('[data-form-error]').forEach(box=>box.textContent='');
   const d=new FormData(f),gender=String(d.get('gender')||'');
   try{const k=f.dataset.directoryForm;if(k==='add-person')await write(table.addPerson(snap.book,d.get('name'),gender),'已添加牌友');else if(k==='rename')await write(table.changePerson(snap.book,d.get('id'),{name:d.get('name'),gender}),'已保存，原场未变');else if(k==='preset')await write(table.setPreset(snap.book,d.get('name'),[1,2,3].map(i=>d.get(`person${i}`))),'常用桌已保存')}
   catch(err){const box=f.querySelector('[data-form-error]');if(box)box.textContent=err.message||'保存失败，请重试。';else announce(err.message)}
 });
 function search(e){const field=e.target.dataset.field;if(!['friend-query','directory-query'].includes(field)||e.isComposing)return;state.query=e.target.value;const pos=e.target.selectionStart;render();const input=main.querySelector(`[data-field="${field}"]`);input?.focus({preventScroll:true});if(input&&pos!==null)input.setSelectionRange(pos,pos)}
-document.addEventListener('input',search);document.addEventListener('compositionend',search);
-window.addEventListener('hashchange',()=>{state.directory=!!state.openDirectory;state.openDirectory=false;lookupFriend();render();window.scrollTo(0,0);main.focus({preventScroll:true})});
-function reload(){const before=snap?.raw,old=snap?.legacyRaw,day=state.today;load();if(before!==snap?.raw||old!==snap?.legacyRaw||day!==today()||problem)render()}
-window.addEventListener('storage',e=>{if([STORAGE_KEY,table.TABLE_STORAGE_KEY,null].includes(e.key))reload()});document.addEventListener('visibilitychange',()=>{if(!document.hidden)reload()});
-load();lookupFriend();render();
+listen(document,'input',search);listen(document,'compositionend',search);
+listen(window,'hashchange',()=>{state.directory=!!state.openDirectory;state.openDirectory=false;lookupFriend();render();window.scrollTo(0,0);main.focus({preventScroll:true})});
+async function reload(){const before=snap?.raw,old=snap?.legacyRaw,day=state.today;await load();if(before!==snap?.raw||old!==snap?.legacyRaw||day!==today()||problem)render()}
+listen(window,'storage',e=>{if([STORAGE_KEY,table.TABLE_STORAGE_KEY,null].includes(e.key))reload()});listen(document,'visibilitychange',()=>{if(!document.hidden)reload()});
+await load();if(!alive)return;lookupFriend();render();
+const unsubscribe=repository.subscribe?.(next=>accept(next));
 if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).then(()=>{offlineReady=true}).catch(()=>{});
+
+return {reload,dispose({disposeRepository=true}={}){if(!alive)return;alive=false;loadSequence++;controller.abort();unsubscribe?.();clearTimeout(timer);picker?.remove();for(const dialog of document.querySelectorAll('dialog')){dialog.remove()}if(disposeRepository)void repository.dispose?.()}};
+}

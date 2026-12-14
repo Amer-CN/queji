@@ -31,6 +31,9 @@
 .backup-dialog .backup-alert { color:#913c32; background:#f8ede9; border-radius:6px; padding:8px 12px; margin:8px 0; overflow-wrap:anywhere; }
 .backup-dialog [role=status]:empty { display:none; }
 .backup-dialog [role=status]:not(:empty) { margin-top:10px; }
+.backup-dialog .restore-archive { padding:10px 0; border-top:1px solid #d6ddd3; }
+.backup-dialog .restore-archive p { margin-bottom:6px; overflow-wrap:anywhere; }
+.backup-dialog .restore-archive button { margin:3px 6px 3px 0; }
 @media (max-width:440px) {
   .backup-dialog { width:calc(100% - 20px); max-height:calc(100dvh - max(20px,env(safe-area-inset-top)) - max(12px,env(safe-area-inset-bottom))); }
   .backup-dialog header { padding:14px 16px 12px; }
