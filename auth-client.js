@@ -10,6 +10,9 @@ const messages={
   email_unconfirmed:'邮箱尚未确认，请输入注册验证码后继续。',
   invalid_credentials:'邮箱或密码不正确，或暂时无法登录。',
   reauth_required:'请重新验证当前密码或申请新的找回验证码。',
+  ['same_'+P]:'新密码不能与当前密码相同，请换一个新密码。',
+  ['weak_'+P]:'新密码不符合安全要求，请换一个更长、更不常用的新密码。',
+  reauthentication_needed:'认证服务要求重新验证后才能修改密码。请重新申请找回验证码；若仍失败，请联系维护者。',
   session_invalid:'登录状态已失效，请重新登录。',
   owner_changed:'当前账号已切换；未退出或清除其他账号。请重新读取当前登录状态。',
   owner_verification_unavailable:'当前浏览器无法安全确认要退出的账号；登录状态未更改。',
@@ -24,6 +27,10 @@ function networkError(error){return error?.name==='AuthRetryableFetchError'||err
 function normalized(error,operation){
   if(networkError(error))return failure('network');
   if(error?.status===429||/rate_limit|over_.*limit/.test(error?.code||''))return failure('rate_limit');
+  if(operation==='update'){
+    if(error?.code===`same_${P}`||error?.code===`weak_${P}`)return failure(error.code);
+    if(error?.code==='reauthentication_needed')return failure(error.code);
+  }
   if(operation==='otp')return failure('invalid_otp');
   if(operation==='login')return failure('invalid_credentials');
   return failure('service_unavailable');
