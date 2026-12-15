@@ -23,5 +23,5 @@ export function directoryPage(book,{query=''}={}){
   </section><section class="directory-roster"><h2>牌友名单 · ${active.length} 位</h2><label class="directory-search"><span>搜索牌友</span><input type="search" aria-label="搜索牌友" placeholder="搜索昵称" maxlength="30" data-field="directory-query" value="${esc(query)}"></label>
   ${matches.length?`<ul class="directory-list">${people}</ul>`:empty}
   ${archived.length?`<details class="directory-archive"><summary>已归档 · ${archived.length} 位</summary><ul class="directory-list">${archived.map(p=>`<li class="directory-preset"><span>${esc(p.name)}<small>${genderLabels[p.gender]||'不记'}</small></span><button type="button" data-action="unarchive-person" data-id="${esc(p.id)}">恢复</button></li>`).join('')}</ul></details>`:''}
-  </section><p class="directory-note">牌友资料和金额都只保存在本机，可在备份中一起导出。</p></section>`;
+  </section><p class="directory-note">牌友资料和牌局记录可在备份中一起导出。</p></section>`;
 }
