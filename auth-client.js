@@ -27,9 +27,10 @@ function networkError(error){return error?.name==='AuthRetryableFetchError'||err
 function normalized(error,operation){
   if(networkError(error))return failure('network');
   if(error?.status===429||/rate_limit|over_.*limit/.test(error?.code||''))return failure('rate_limit');
+  if(error?.code==='captcha_failed')return failure('captcha_required');
   if(operation==='update'){
-    if(error?.code===`same_${P}`||error?.code===`weak_${P}`)return failure(error.code);
-    if(error?.code==='reauthentication_needed')return failure(error.code);
+    if([`same_${P}`,`weak_${P}`].includes(error?.code)&&[400,422].includes(error?.status))return failure(error.code);
+    if(error?.code==='reauthentication_needed'&&[400,422].includes(error?.status))return failure(error.code);
   }
   if(operation==='otp')return failure('invalid_otp');
   if(operation==='login')return failure('invalid_credentials');
@@ -115,7 +116,7 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
     return authStorageTransaction(indexedDBRef,storageKey,key,operation,callback,storageMutationHook);
   }
   const sdk=client||createClient(config.supabaseUrl,config.publishableKey,{auth:{storageKey,persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,...(guardedStorage?{storage:guardedStorage}:{})}});
-  let recovery=null,suppressEvents=0,ownerSignOutPending=false;
+  let recovery=null,recoveryVersion=0,suppressEvents=0,ownerSignOutPending=false;
   function isolated(){return createClient(config.supabaseUrl,config.publishableKey,{auth:{storageKey:`${storageKey}:temporary:${++temporarySequence}`,storage:memoryStorage(),persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})}
   async function release(temp){if(!temp)return;try{await temp.auth.signOut({scope:'local'})}catch{}finally{temp.auth.stopAutoRefresh?.()}}
   function emailCheck(input){return validEmail(emailValue(input?.email))?null:failure('invalid_email')}
@@ -324,13 +325,15 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
     verifySignupOtp:input=>verifyCode(input,'signup'),
     async signInWithPassword(input){
       const check=emailCheck(input)||credentialCheck(input);if(check)return check;
-      try{const result=await sdk.auth.signInWithPassword({email:emailValue(input.email),[P]:input[P]});if(result.error)return normalized(result.error,'login');const checked=await verifyIsolated(result.data?.session);if(checked.error||!checked.data?.verified){await api.signOut({scope:'local',expectedSession:result.data?.session});return checked.error?checked:failure('invalid_credentials')}return checked}
+      try{const result=await sdk.auth.signInWithPassword({email:emailValue(input.email),[P]:input[P],...(typeof input.captchaToken==='string'&&input.captchaToken?{options:{captchaToken:input.captchaToken}}:{})});if(result.error)return normalized(result.error,'login');const checked=await verifyIsolated(result.data?.session);if(checked.error||!checked.data?.verified){await api.signOut({scope:'local',expectedSession:result.data?.session});return checked.error?checked:failure('invalid_credentials')}return checked}
       catch(error){return normalized(error,'login')}
     },
     async verifyRecoveryOtp(input){
+      const version=++recoveryVersion;
       const previous=recovery;recovery=null;await release(previous?.client);
       const temp=isolated(),result=await verifyCode(input,'recovery',temp);
       if(result.error){await release(temp);return result}
+      if(version!==recoveryVersion){await release(temp);return failure('reauth_required')}
       recovery={client:temp,userId:result.data.user.id};
       // A recovery session is capability-scoped to changing credentials, never a ledger login.
       return success({session:null,user:null,recoveryVerified:true});
@@ -338,15 +341,22 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
     async updatePassword(input,context){
       const check=credentialCheck(input);if(check)return check;
       if(input.currentPassword)return withCurrent(input,auth=>auth.updateUser({[P]:input[P]}),context);
-      const grant=recovery;recovery=null;if(!grant)return failure('reauth_required');
+      const grant=recovery,version=recoveryVersion;recovery=null;if(!grant)return failure('reauth_required');
+      let retained=false;
       try{
-        const result=await grant.client.auth.updateUser({[P]:input[P]});if(result.error)return normalized(result.error,'update');
+        const result=await grant.client.auth.updateUser({[P]:input[P]});
+        if(result.error){
+          // These policy errors prove that the proposed change was rejected.
+          // An uncertain response must consume the grant to avoid repeating an update.
+          if([`same_${P}`,`weak_${P}`].includes(result.error.code)&&[400,422].includes(result.error.status)&&version===recoveryVersion&&!recovery){recovery=grant;retained=true}
+          return normalized(result.error,'update');
+        }
         const logout=await grant.client.auth.signOut({scope:'global'});
         if(logout.error)return failure('logout_failed',{session:null,user:null,requiresLogin:true});
         const current=await sdk.auth.getSession();if(current.data?.session?.user?.id===grant.userId)await api.signOut({scope:'local',expectedSession:current.data.session});
         return success({session:null,user:null,requiresLogin:true});
       }catch(error){return normalized(error,'update')}
-      finally{await release(grant.client)}
+      finally{if(!retained)await release(grant.client)}
     },
     async changeEmail(input,context){const check=emailCheck(input);return check||withCurrent(input,auth=>auth.updateUser({email:emailValue(input.email)}),context)},
     verifyEmailChange,
@@ -359,6 +369,7 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
         if(!expectedSession.user?.id||!expectedSession.access_token||!expectedSession.refresh_token||ownerSignOutPending)return failure('owner_changed');
         ownerSignOutPending=true;
       }
+      recoveryVersion++;
       const grant=recovery;recovery=null;
       try{
         await release(grant?.client);

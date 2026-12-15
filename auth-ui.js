@@ -87,8 +87,8 @@ export function mountAuthUI({container,auth,config,onAuthenticated=()=>{},onMess
     if(state==='login'||state==='signup')passwordInput=field(form,{name:P,label:'密码',type:P,autocomplete:state==='login'?'current-'+P:'new-'+P,minLength:12,helper:'至少 12 个字符，支持粘贴和密码管理器。'});
     if(verify)codeInput=field(form,{name:'token',label:'验证码',autocomplete:'one-time-code',inputMode:'numeric',pattern:'[0-9]{6,10}',maxLength:10,helper:'输入邮件中的数字验证码，不是登录密码。过期或已使用请重新申请。'});
     if(passwordState){passwordInput=field(form,{name:P,label:'新密码',type:P,autocomplete:'new-'+P,minLength:12,helper:'至少 12 个字符，支持粘贴和密码管理器。'});confirmation=field(form,{name:'confirmation',label:'再次输入新密码',type:P,autocomplete:'new-'+P,minLength:12})}
-    const captchaState=state==='signup'||state==='recovery';
-    if(captchaState&&!closed||state==='recovery')mountChallenge(form);
+    const captchaState=state==='login'||state==='recovery'||state==='signup'&&!closed;
+    if(captchaState)mountChallenge(form);
     const labels={login:'登录',signup:'发送注册验证码',verify:'确认注册',recovery:'发送找回验证码','recovery-verify':'验证找回码',['set-'+P]:'保存新密码'};
     const button=node('button','auth-submit primary',labels[state]);button.type='submit';if(state==='signup'&&closed)button.disabled=true;form.append(button);
     if(closed&&state==='signup')root.append(node('p','auth-hint','暂时停止新账号注册。已有账号可正常登录；开关最终以认证服务设置为准。'));
@@ -109,7 +109,10 @@ export function mountAuthUI({container,auth,config,onAuthenticated=()=>{},onMess
       event.preventDefault();submit(form,async()=>{
         rememberEmail();const currentState=state,version=renderVersion;
         let result;
-        if(state==='login')result=await auth.signInWithPassword({email,[P]:passwordInput.value});
+        if(state==='login'){
+          if(!captchaCheck())return;const captured=token;token=null;
+          result=await auth.signInWithPassword({email,[P]:passwordInput.value,captchaToken:captured});challenge?.reset?.();
+        }
         else if(state==='signup'||state==='recovery'){
           if(!captchaCheck())return;const captured=token;token=null;
           result=await(state==='signup'?auth.signUp({email,[P]:passwordInput.value,captchaToken:captured}):auth.requestRecovery({email,captchaToken:captured}));challenge?.reset?.();
