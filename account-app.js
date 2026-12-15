@@ -1,4 +1,5 @@
 import {updateAccountStatus} from './account-status.js';
+import {STORAGE_KEY,TABLE_STORAGE_KEY} from './storage-keys.js';
 
 export function createDeletionCompletion({owner,isCurrent,getSession,signOut}){
  return async()=>{
@@ -13,6 +14,12 @@ export function createDeletionCompletion({owner,isCurrent,getSession,signOut}){
 
 export async function startAccountApp(config,dependencies={}){
  const main=document.querySelector('#main'),nav=document.querySelector('.mobile-nav');
+ function showOpening(text){
+  const area=document.createElement('section');area.className='startup-screen';area.setAttribute('role','status');area.setAttribute('aria-live','polite');
+  const heading=document.createElement('h1');heading.textContent='雀迹';const message=document.createElement('p');message.textContent=text;
+  area.append(heading,message);main.replaceChildren(area);
+ }
+ showOpening('正在确认登录状态…');
  const auth=dependencies.auth||(await import('./auth-client.js')).createAuthClient(config);
  const mount=dependencies.mountAuthUI||(await import('./auth-ui.js')).mountAuthUI;
  const projectRef=new URL(config.supabaseUrl).origin;
@@ -228,6 +235,9 @@ export async function startAccountApp(config,dependencies={}){
   if(row.deviceMigration){if(['prepared','sent','conflict'].includes(row.deviceMigration.status)){owner.migrationFence=true;return {kind:row.deviceMigration.status==='conflict'?'conflict':'resume'}}owner.migrationFence=false;return {kind:'ordinary'}}
   if(journal&&migrationTerminal(journal.status)){owner.migrationFence=false;return {kind:'ordinary'}}
   owner.migrationFence=true;
+  if(!journal&&!row.deviceMigration){
+   try{if(globalThis.localStorage.getItem(STORAGE_KEY)===null&&globalThis.localStorage.getItem(TABLE_STORAGE_KEY)===null){owner.migrationFence=false;return {kind:'ordinary'}}}catch{}
+  }
   if(journal?.status==='source_changed')return migrationChoice(owner,{sourceChanged:true,account:row,journal});
   if(journal&&journal.status!=='claimed')throw new Error('首次同步记录不完整，本机副本已保留。');
    const verifiedBefore=await verifiedOwnerSnapshot(owner,row.sessionGeneration);if(verifiedBefore===MIGRATION_RETRY)throw new Error('暂时无法安全确认当前账号，请检查网络后重试。');if(!verifiedBefore)return 'stale';
@@ -276,7 +286,7 @@ export async function startAccountApp(config,dependencies={}){
   const user=data.user||session.user;if(!user?.id){showAuth();return}
   if(!active?.starting){if(active?.userId===user.id){active.session=session;active.generation=ticket;return}}
   await release();if(ticket!==generation||disposed)return;
-     forms?.destroy();forms=null;hidePrivate();updateAccountStatus({status:'syncing'});
+      forms?.destroy();forms=null;hidePrivate();showOpening('正在读取账本…');updateAccountStatus({status:'syncing'});
      let store,repository,owner;
      try{
       const {openStore,createRepository,startBookApp}=await loadAccountModules();
@@ -296,9 +306,16 @@ export async function startAccountApp(config,dependencies={}){
     }});
     owner.repository=repository;
     if(!sessionOwnerIsCurrent(owner)||ticket!==generation){await repository.dispose();return}
-       if(data.verified){
-      let decision=await prepareDeviceMigration(owner);if(!sessionOwnerIsCurrent(owner)||ticket!==generation||decision==='stale')return;
-      let synchronized=await repository.engine.start();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
+    const mountBook=async()=>{
+     owner.app=await startBookApp({repository,account:{onSettings:settings,onBackup:backup}});
+     if(!sessionOwnerIsCurrent(owner)||ticket!==generation){owner.app?.dispose();return false}
+     owner.starting=false;if(nav)nav.hidden=false;return true;
+    };
+        if(data.verified){
+       let decision=await prepareDeviceMigration(owner);if(!sessionOwnerIsCurrent(owner)||ticket!==generation||decision==='stale')return;
+       const local=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
+       if(decision.kind==='ordinary'&&!owner.migrationFence&&local.remoteKnown){if(!await mountBook())return}
+       let synchronized=await repository.engine.start();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
      if(decision.kind==='later'){synchronized=await repository.engine.resumeMigrationLater({sessionGeneration:decision.sessionGeneration,sourceHash:decision.sourceHash});if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return}
       if(synchronized.reason==='source_changed'){
        const current=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
@@ -307,9 +324,7 @@ export async function startAccountApp(config,dependencies={}){
       }
        const fetched=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;if(!fetched.remoteKnown)throw new Error('尚未取得云端账本，请联网后重试。');if(fetched.deviceMigration&&migrationTerminal(fetched.deviceMigration.status)&&fetched.sessionGeneration===owner.sessionGeneration&&migrationOwnerIsCurrent(owner))owner.migrationFence=false;
      }
-     owner.app=await startBookApp({repository,account:{onSettings:settings,onBackup:backup}});
-     if(!sessionOwnerIsCurrent(owner)||ticket!==generation){owner.app?.dispose();return}
-     owner.starting=false;if(nav)nav.hidden=false;
+      if(!owner.app&&!await mountBook())return;
      if(!data.verified&&data.offline&&cached.remoteKnown){await repository.engine.start();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return}
      if(data.verified){const latest=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;if(latest.deviceMigration?.status==='conflict')await showMigrationConflict(owner)}
    }catch(error){
