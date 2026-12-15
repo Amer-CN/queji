@@ -117,10 +117,21 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
   }
   const sdk=client||createClient(config.supabaseUrl,config.publishableKey,{auth:{storageKey,persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,...(guardedStorage?{storage:guardedStorage}:{})}});
   let recovery=null,recoveryVersion=0,suppressEvents=0,ownerSignOutPending=false;
+  const userRequests=new Map();
   function isolated(){return createClient(config.supabaseUrl,config.publishableKey,{auth:{storageKey:`${storageKey}:temporary:${++temporarySequence}`,storage:memoryStorage(),persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})}
   async function release(temp){if(!temp)return;try{await temp.auth.signOut({scope:'local'})}catch{}finally{temp.auth.stopAutoRefresh?.()}}
   function emailCheck(input){return validEmail(emailValue(input?.email))?null:failure('invalid_email')}
   function credentialCheck(input){return typeof input?.[P]==='string'&&input[P].length>=12?null:failure('weak_'+P)}
+  function getUserRequest(session,auth){
+    const {id}=session.user||{},access=session.access_token,refresh=session.refresh_token;
+    if(typeof id!=='string'||!id||typeof access!=='string'||!access||typeof refresh!=='string'||!refresh)return auth.getUser(access);
+    const key=JSON.stringify([id,access,refresh]);let request=userRequests.get(key);
+    if(!request){
+      request=Promise.resolve().then(()=>auth.getUser(access));userRequests.set(key,request);
+      const remove=()=>{if(userRequests.get(key)===request)userRequests.delete(key)};request.then(remove,remove);
+    }
+    return request;
+  }
   function mailCheck(input,signup=false){
     if(signup&&(config.registration==='closed'||config.registrationOpen===false))return failure('registration_closed');
     return emailCheck(input)||(!input.captchaToken||typeof input.captchaToken!=='string'?failure('captcha_required'):null);
@@ -128,7 +139,7 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
   async function verifySession(session,auth=sdk.auth,{allowOffline=false,offlineGuard=()=>false}={}){
     if(!session?.user?.id)return success({session:null,user:null,verified:false,offline:false});
     try{
-      const result=await auth.getUser(session.access_token);
+      const result=await getUserRequest(session,auth);
       if(result.error){
         if(allowOffline&&networkError(result.error)&&confirmed(session.user)&&offlineGuard(session))return success({session,user:session.user,verified:false,offline:true});
         return normalized(result.error,'session');

@@ -1,6 +1,4 @@
 import {updateAccountStatus} from './account-status.js';
-import {inspectDeviceLedger,matchesDeviceLedgerFingerprint} from './device-ledger-migration.js';
-import {canonicalPayload,payloadFromBook} from './sync-merge.js';
 
 export function createDeletionCompletion({owner,isCurrent,getSession,signOut}){
  return async()=>{
@@ -17,13 +15,35 @@ export async function startAccountApp(config,dependencies={}){
  const main=document.querySelector('#main'),nav=document.querySelector('.mobile-nav');
  const auth=dependencies.auth||(await import('./auth-client.js')).createAuthClient(config);
  const mount=dependencies.mountAuthUI||(await import('./auth-ui.js')).mountAuthUI;
- const openStore=dependencies.openStore||(await import('./account-store.js')).openAccountStore;
- const createRepository=dependencies.createRepository||(await import('./account-repository.js')).createAccountRepository;
- const startBookApp=dependencies.startApp||(async options=>(await import('./app.js')).startApp(options));
  const projectRef=new URL(config.supabaseUrl).origin;
+  let accountModulesPromise,accountModulesFailed=false,inspectDeviceLedger,matchesDeviceLedgerFingerprint,canonicalPayload,payloadFromBook;
   let disposed=false,generation=0,active=null,forms=null,pendingLogout=null,logoutUnresolved=false,status={status:'syncing'};
   const MIGRATION_RETRY=Symbol('migration-retry');
- const cleanups=[];
+  const cleanups=[];
+  async function loadAccountModules(){
+   if(!accountModulesPromise){
+    accountModulesFailed=false;
+    const loading=(async()=>{
+     const {coreInfo}=await import('./core.js'),core=coreInfo();
+     if(core.abi!==1||core.schema!==2)throw new Error('WASM 核心版本与当前账本格式不兼容。');
+     const [store,repository,app,migration,merge]=await Promise.all([
+      import('./account-store.js'),import('./account-repository.js'),import('./app.js'),
+      import('./device-ledger-migration.js'),import('./sync-merge.js')
+     ]);
+     inspectDeviceLedger=migration.inspectDeviceLedger;
+     matchesDeviceLedgerFingerprint=migration.matchesDeviceLedgerFingerprint;
+     canonicalPayload=merge.canonicalPayload;payloadFromBook=merge.payloadFromBook;
+     return {
+      openStore:dependencies.openStore||store.openAccountStore,
+      createRepository:dependencies.createRepository||repository.createAccountRepository,
+     startBookApp:dependencies.startApp||app.startApp
+     };
+    })();
+    accountModulesPromise=loading;
+    try{return await loading}catch(error){if(accountModulesPromise===loading)accountModulesPromise=null;accountModulesFailed=true;throw error}
+   }
+   return accountModulesPromise;
+  }
  document.body.classList.add('account-mode');
   const toolbar=document.querySelector('.account-toolbar'),settingsButton=toolbar?.querySelector('[data-account-settings]');
   if(toolbar){toolbar.hidden=false;cleanups.push(()=>{toolbar.hidden=true})}
@@ -79,11 +99,11 @@ export async function startAccountApp(config,dependencies={}){
    onDeletionRecovery:async receipt=>{if(disposed||ticket!==generation||active||forms===null)return;const currentForms=forms;const {createAccountDeletion,openDeletionRecovery}=await import('./account-deletion.js');if(disposed||ticket!==generation||active||forms!==currentForms)return;const flow=createAccountDeletion({auth,config});openDeletionRecovery({config,receipt,isCurrent:()=>!disposed&&ticket===generation&&!active&&forms===currentForms,onResolved:async selected=>{if(disposed||ticket!==generation||active||forms!==currentForms)return;const cleared=await flow.clearCompleted({userId:selected.userId,operationId:selected.operationId,isCurrent:()=>!disposed&&ticket===generation&&!active&&forms===currentForms});if(disposed||ticket!==generation||active||forms!==currentForms||!cleared)return;forms?.destroy();forms=null;showAuth()}})}
   });
  }
- function showUnavailable(text,expectedSession=null){
+  function showUnavailable(text,expectedSession=null,reloadPage=false){
   hidePrivate();const area=document.createElement('section');area.className='read-error';
   const heading=document.createElement('h1');heading.textContent='需要联网读取账本';
   const explanation=document.createElement('p');explanation.textContent=text;
-  const retry=document.createElement('button');retry.className='primary';retry.textContent='重新读取';retry.onclick=()=>void reloadSession();
+   const retry=document.createElement('button');retry.className='primary';retry.textContent='重新读取';retry.onclick=()=>reloadPage?globalThis.location.reload():void reloadSession();
   const logout=document.createElement('button');logout.textContent='退出账号';logout.onclick=()=>void signOut({preserveUnsynced:true,expectedSession});
   area.append(heading,explanation,retry,logout);main.append(area);updateAccountStatus({status:'unavailable'});
  }
@@ -256,10 +276,12 @@ export async function startAccountApp(config,dependencies={}){
   const user=data.user||session.user;if(!user?.id){showAuth();return}
   if(!active?.starting){if(active?.userId===user.id){active.session=session;active.generation=ticket;return}}
   await release();if(ticket!==generation||disposed)return;
-  forms?.destroy();forms=null;hidePrivate();updateAccountStatus({status:'syncing'});
-    let store,repository,owner;
-    try{
-     store=await openStore({indexedDB:globalThis.indexedDB,projectRef,userId:user.id});
+     forms?.destroy();forms=null;hidePrivate();updateAccountStatus({status:'syncing'});
+     let store,repository,owner;
+     try{
+      const {openStore,createRepository,startBookApp}=await loadAccountModules();
+      if(ticket!==generation||disposed)return;
+      store=await openStore({indexedDB:globalThis.indexedDB,projectRef,userId:user.id});
      const cached=data.verified?null:await store.load();
     if(ticket!==generation||disposed){store.close();return}
     if(!data.verified&&!(data.offline&&cached.remoteKnown)){store.close();showUnavailable('此设备还没有可用的账号副本。请联网验证登录并下载账本后使用。',session);return}
@@ -293,7 +315,7 @@ export async function startAccountApp(config,dependencies={}){
    }catch(error){
    if(active?.repository===repository)active=null;
    if(repository)await repository.dispose();else store?.close();
-   if(ticket===generation&&!disposed)showUnavailable(error.message||'云端暂不可用，本机数据已保留。',session);
+    if(ticket===generation&&!disposed)showUnavailable(error.message||'云端暂不可用，本机数据已保留。',session,accountModulesFailed);
   }
  }
  async function reloadSession(){if(logoutUnresolved||disposed)return;const ticket=++generation;try{const result=await auth.getSession();if(ticket!==generation||disposed)return;await activate(result,ticket)}catch(error){if(ticket===generation&&!disposed)showUnavailable('暂时无法验证账号，请检查网络后重试。')}}

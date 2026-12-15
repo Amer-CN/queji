@@ -10,7 +10,7 @@ const descriptions={login:'用邮箱和密码登录，不会发送登录邮件�
  */
 export function mountAuthUI({container,auth,config,onAuthenticated=()=>{},onMessage=()=>{},loadDeletionReceipts,onDeletionRecovery=()=>{}}){
   const document=container.ownerDocument,view=document.defaultView,prefix=`queji-auth-${++mountSequence}`;
-  let state='login',email='',token=null,challenge=null,alive=true,busy=false,showResend=false;
+  let state='login',email='',token=null,challenge=null,tokenWait=null,challengeFailed=false,alive=true,busy=false,showResend=false;
   let cooldownUntil=0,timer=null,renderVersion=0,root,status,errorBox;
   const closed=config.registration==='closed'||config.registrationOpen===false;
   function node(tag,className,text){const value=document.createElement(tag);if(className)value.className=className;if(text)value.textContent=text;return value}
@@ -18,8 +18,12 @@ export function mountAuthUI({container,auth,config,onAuthenticated=()=>{},onMess
   function rememberEmail(){const input=root?.querySelector('input[name=email]');if(input)email=input.value.trim()}
   function navigate(next){if(!alive||busy)return;rememberEmail();state=next;showResend=false;render();root.querySelector('h1')?.focus()}
   function message(text){if(!alive)return;status.textContent=text;status.hidden=!text;if(text)onMessage(text)}
+  function pendingVerification(pending){if(!alive)return;status.textContent=pending?'正在验证…':'';status.hidden=!pending}
+  function resolveTokenWait(value,error){if(!tokenWait)return;const waiting=tokenWait;tokenWait=null;if(error)waiting.reject(error);else waiting.resolve(value)}
+  function awaitChallengeToken(){if(!tokenWait){const waiting={};waiting.promise=new Promise((resolve,reject)=>{waiting.resolve=resolve;waiting.reject=reject});tokenWait=waiting}return tokenWait.promise}
   function error(text,field){
     if(!alive)return;
+    pendingVerification(false);
     errorBox.textContent=text;errorBox.hidden=false;
     if(field){field.setAttribute('aria-invalid','true');field.setAttribute('aria-describedby',`${field.getAttribute('aria-describedby')||''} ${errorBox.id}`.trim())}
     errorBox.focus();
@@ -33,10 +37,39 @@ export function mountAuthUI({container,auth,config,onAuthenticated=()=>{},onMess
     if(helper){const hint=node('p','auth-hint',helper);hint.id=`id-${id}-hint`;input.setAttribute('aria-describedby',hint.id);wrap.append(hint)}
     input.addEventListener('input',()=>{input.removeAttribute('aria-invalid')});form.append(wrap);return input;
   }
+  function connectChallenge(host,version){
+    return mountTurnstile({container:host,siteKey:config.turnstileSiteKey,onToken:value=>{
+      if(!alive||version!==renderVersion)return;
+      token=value;
+      if(value)resolveTokenWait(value);else resolveTokenWait(null,new Error('challenge_unavailable'));
+    },onError:()=>{
+      if(!alive||version!==renderVersion)return;
+      challengeFailed=true;token=null;resolveTokenWait(null,new Error('challenge_unavailable'));
+      error('人机验证暂时不可用，请检查网络后重试；不会跳过验证。');
+    }});
+  }
   function mountChallenge(form){
     const host=node('div','auth-challenge');host.setAttribute('aria-label','人机验证');form.append(host);
-    const version=renderVersion;
-    challenge=mountTurnstile({container:host,siteKey:config.turnstileSiteKey,onToken:value=>{if(alive&&version===renderVersion)token=value},onError:()=>{if(alive&&version===renderVersion)error('人机验证暂时不可用，请检查网络后重试；不会跳过验证。')}});
+    challengeFailed=false;challenge=connectChallenge(host,renderVersion);
+  }
+  function restartChallenge(){
+    const host=root?.querySelector('.auth-challenge');if(!host)return false;
+    challenge?.destroy();challenge=null;host.replaceChildren();challengeFailed=false;
+    challenge=connectChallenge(host,renderVersion);return true;
+  }
+  async function captchaCheck(){
+    if(token){const value=token;token=null;return value}
+    if(challengeFailed&&!restartChallenge()){error('人机验证暂时不可用，请检查网络后重试；不会跳过验证。');return null}
+    if(!challenge||challengeFailed){error('人机验证暂时不可用，请检查网络后重试；不会跳过验证。');return null}
+    const version=renderVersion;pendingVerification(true);
+    try{
+      const value=await awaitChallengeToken();
+      if(!alive||version!==renderVersion||!value)return null;
+      pendingVerification(false);if(token!==value)return null;token=null;return value;
+    }catch{
+      if(alive&&version===renderVersion){pendingVerification(false);if(errorBox.hidden)error('人机验证暂时不可用，请检查网络后重试；不会跳过验证。')}
+      return null;
+    }
   }
   function updateCooldown(){
     const button=root?.querySelector('[data-resend]');if(!button)return;
@@ -62,7 +95,6 @@ export function mountAuthUI({container,auth,config,onAuthenticated=()=>{},onMess
       if(alive&&version===renderVersion){controls.forEach(([control,disabled])=>control.disabled=disabled);form.removeAttribute('aria-busy');updateCooldown()}
     }
   }
-  function captchaCheck(){if(token)return true;error('请先完成人机验证；验证不可用时请检查网络后重试。');return false}
   function finish(result){
     if(!alive)return false;
     if(result?.error){error(result.error.message||'认证服务暂时不可用，请稍后重试。');return false}
@@ -98,9 +130,8 @@ export function mountAuthUI({container,auth,config,onAuthenticated=()=>{},onMess
         rememberEmail();
         if(!showResend){showResend=true;render();root.querySelector('[aria-label="人机验证"]')?.scrollIntoView({block:'nearest'});return}
         submit(form,async()=>{
-          if(!captchaCheck())return;
-          const captured=token;token=null;
-          const result=await(state==='verify'?auth.resendSignupOtp({email:emailInput.value,captchaToken:captured}):auth.resendRecoveryOtp({email:emailInput.value,captchaToken:captured}));
+           const captured=await captchaCheck();if(!captured)return;
+           const result=await(state==='verify'?auth.resendSignupOtp({email:emailInput.value,captchaToken:captured}):auth.resendRecoveryOtp({email:emailInput.value,captchaToken:captured}));
           challenge?.reset?.();if(!finish(result))return;startCooldown();message(result.data?.message||'如可发送，新的验证码将发送至邮箱。');updateCooldown();
         },{emailOnly:true});
       });resend.dataset.resend='';form.append(resend);updateCooldown();
@@ -110,12 +141,12 @@ export function mountAuthUI({container,auth,config,onAuthenticated=()=>{},onMess
         rememberEmail();const currentState=state,version=renderVersion;
         let result;
         if(state==='login'){
-          if(!captchaCheck())return;const captured=token;token=null;
-          result=await auth.signInWithPassword({email,[P]:passwordInput.value,captchaToken:captured});challenge?.reset?.();
+           const captured=await captchaCheck();if(!captured)return;
+           result=await auth.signInWithPassword({email,[P]:passwordInput.value,captchaToken:captured});challenge?.reset?.();
         }
         else if(state==='signup'||state==='recovery'){
-          if(!captchaCheck())return;const captured=token;token=null;
-          result=await(state==='signup'?auth.signUp({email,[P]:passwordInput.value,captchaToken:captured}):auth.requestRecovery({email,captchaToken:captured}));challenge?.reset?.();
+           const captured=await captchaCheck();if(!captured)return;
+           result=await(state==='signup'?auth.signUp({email,[P]:passwordInput.value,captchaToken:captured}):auth.requestRecovery({email,captchaToken:captured}));challenge?.reset?.();
         }else if(verify)result=await(state==='verify'?auth.verifySignupOtp({email,token:codeInput.value}):auth.verifyRecoveryOtp({email,token:codeInput.value}));
         else{
           if(passwordInput.value!==confirmation.value){error('两次输入的新密码不一致。',confirmation);return}
@@ -149,5 +180,5 @@ export function mountAuthUI({container,auth,config,onAuthenticated=()=>{},onMess
     }
   }
   render();
-  return {destroy(){if(!alive)return;alive=false;renderVersion++;challenge?.destroy();challenge=null;token=null;email='';if(timer)view.clearInterval(timer);root.remove()}};
+  return {destroy(){if(!alive)return;resolveTokenWait(null,new Error('challenge_unavailable'));alive=false;renderVersion++;challenge?.destroy();challenge=null;token=null;email='';if(timer)view.clearInterval(timer);root.remove()}};
 }
