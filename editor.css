@@ -30,7 +30,7 @@
 .qe-field textarea { resize: vertical; }
 .qe-field [aria-invalid="true"] { border-color: var(--qe-red); }
 .qe-field input[type="date"] { appearance: none; text-align: left; }
-.qe-when { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 12px; }
+.qe-when { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .qe-choices { display: flex; gap: 5px; }
 .qe-when .qe-choices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 5px; }
 .qe-choice { display: block; flex: 1 1 0; position: relative; cursor: pointer; min-width: 0; }
@@ -60,9 +60,8 @@
 @media (max-width: 580px) {
   .qe-dialog { width: calc(100% - 12px); max-height: calc(100dvh - 12px); }
   .qe-head, .qe-foot { padding-inline: 16px; } .qe-body { padding: 16px; gap: 16px; }
-  .qe-save { min-width: 48%; } .qe-when { gap: 8px; }
+  .qe-save { min-width: 48%; } .qe-when { gap: 14px; }
 }
-@media (max-width: 355px) { .qe-when { grid-template-columns: 1fr; } }
 @media (max-height: 420px) { .qe-foot { position: static; } }
 @media (forced-colors: active) { .qe-choice input:checked + span { outline: 2px solid Highlight; outline-offset: -3px; } }
 
@@ -73,15 +72,11 @@
 .qe-dialog .qe-seat-btn.empty{border-style:dashed}.qe-seat-btn.empty b{font-weight:400;color:var(--qe-muted);font-size:13px}
 .qe-dialog .qe-unseated-view{display:grid;gap:2px;width:100%;min-height:56px;padding:10px 12px;text-align:left;border:1.5px dashed var(--qe-line);border-radius:10px;background:#fff;color:var(--qe-ink)}
 .qe-unseated-view small{font-size:12px;color:var(--qe-muted)}
-
-/* Date shortcuts sit under the date input. */
-.qe-datebox{display:grid;gap:8px;min-width:0}.qe-datebox .qe-shortdates{display:flex;gap:8px;margin:0}.qe-datebox .qe-shortdates button{flex:1;min-height:44px}
 .qe-dialog .qe-seat-btn,.qe-dialog .qe-unseated-view { background:var(--paper); border:1px solid var(--line); }
 .qe-dialog .qe-seat-btn.empty b { font-weight:600; color:var(--ink); }
 .qe-dialog .qe-field :is(input,textarea),.seat-picker input[name=name] { background:var(--bg); border-color:var(--line); border-radius:8px; color:var(--ink); }
 .qe-body { gap:15px; }
 .qe-when fieldset { align-self:start; }
-.qe-dialog .qe-shortdates button { background:var(--pale); color:var(--pine); font-size:14px; }
 .qe-dialog .qe-save { flex:1; min-height:50px; font-weight:650; font-size:17px; }
 .qe-dialog .qe-loose,.qe-reuse button { color:var(--green); font-size:14px; font-weight:550; }
 .qe-unseated-view { margin-top:8px; overflow-wrap:anywhere; }
@@ -94,4 +89,4 @@
  .qe-head { padding-block:10px; }.qe-dialog .qe-foot { padding-top:10px; border:0; }
  .qe-head,.qe-body,.qe-foot { padding-inline:clamp(14px,6vw,24px); }
 }
-@media(max-width:355px){.qe-when .qe-choices{grid-template-columns:repeat(4,minmax(0,1fr))}.qe-when .qe-choice span{font-size:13px}}
+@media(max-width:355px){.qe-when .qe-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.qe-when .qe-choice span{font-size:13px}}

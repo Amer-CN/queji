@@ -61,28 +61,21 @@ export function tableDashboard(records,state,people=[]){
 }
 
 function pickerForm(people,{seat,current='',currentId='',selected=[],selectedIds=[]}){
- const active=people.filter(p=>!p.archived),byName=new Map(active.map(p=>[p.name,p])),byId=new Map(people.map(p=>[p.id,p]));
+ const active=people.filter(person=>!person.archived),byName=new Map(active.map(person=>[person.name,person])),byId=new Map(people.map(person=>[person.id,person]));
  const selectedArchived=new Map(selectedIds.map((id,index)=>[selected[index],byId.get(id)]).filter(([name,person])=>name&&person?.archived&&person.name===name));
- const staleNames=new Set(selectedIds.flatMap((id,index)=>{
-  const oldName=selected[index],person=byId.get(id);
-  return oldName&&!byName.has(oldName)&&person&&!person.archived&&person.name!==oldName?[oldName]:[];
- }));
- const names=[...new Set([...selected.filter(name=>!selectedArchived.has(name)),...byName.keys(),...selectedArchived.keys()])],gender=byName.get(current)?.gender||'';
+ const staleNames=new Set(selectedIds.flatMap((id,index)=>{const oldName=selected[index],person=byId.get(id);return oldName&&!byName.has(oldName)&&person&&!person.archived&&person.name!==oldName?[oldName]:[]}));
+ const names=[...new Set([...selected.filter(name=>!selectedArchived.has(name)),...byName.keys(),...selectedArchived.keys()])];
+ const currentPerson=byId.get(currentId)||byName.get(current)||selectedArchived.get(current),gender=currentPerson?.gender||'';
  const choice=(value,label)=>`<label class="qe-choice"><input type="radio" name="gender" value="${value}" ${gender===value?'checked':''}><span>${label}</span></label>`;
-  const options=names.map(name=>{
-    const person=byName.get(name)||selectedArchived.get(name),g=person?.gender,id=person?.id,pressed=seat?(id? id===currentId:name===current):selectedIds.length?(id?selectedIds.includes(id):false):selected.includes(name);
-    const archived=Boolean(selectedArchived.has(name));
-    return `<button type="button" data-action="${seat?'select-seat':'toggle-unseated'}" ${seat?`data-seat="${seat}"`:''} data-person="${esc(name)}" ${id?`data-person-id="${esc(id)}"`:''} aria-pressed="${pressed}" ${staleNames.has(name)?'disabled title="牌友已改名，请重新打开编辑"':''}><span>${esc(name)}</span>${g?`<small>${g==='male'?'男':'女'}</small>`:''}${archived?'<small>已归档</small>':''}</button>`;
+ const options=names.map(name=>{
+   const person=byName.get(name)||selectedArchived.get(name),g=person?.gender,id=person?.id,pressed=seat?(id?id===currentId:name===current):selectedIds.length?(id?selectedIds.includes(id):false):selected.includes(name),archived=Boolean(person?.archived);
+   return `<button type="button" data-action="${seat?'select-seat':'toggle-unseated'}" ${seat?`data-seat="${seat}"`:''} data-person="${esc(name)}" ${id?`data-person-id="${esc(id)}"`:''} aria-pressed="${pressed}" ${staleNames.has(name)?'disabled title="牌友已改名，请重新打开编辑"':''}><span>${esc(name)}</span>${g?`<small>${g==='male'?'男':'女'}</small>`:''}${archived?'<small>已归档</small>':''}</button>`;
  }).join('');
- return `<dialog class="seat-picker" aria-labelledby="picker-title"><form method="dialog" ${seat?`data-seat-form="${seat}"`:'data-unseated-form'}>
-   <header><h2 id="picker-title">${seat?'选择'+positions[seat]:'同桌有谁'}</h2><button type="button" data-action="close-picker" aria-label="关闭" title="关闭">${icon('x',20)}</button></header>
-   ${seat?'':'<p>可多选，和已定座的牌友合计最多三位。</p>'}
-   ${options?`<div class="seat-list">${options}</div>`:''}
-   <label class="qe-field">${names.length?'或者新建':'名字'}<input name="name" maxlength="30" autocomplete="off" placeholder="输入名字" value="${esc(current)}"></label>
-   <div class="qe-choices seat-gender" role="group" aria-label="性别">${choice('male','男')}${choice('female','女')}${choice('','不记')}</div>
-   <p class="picker-error" data-form-error role="alert"></p><button class="primary" type="submit">确定</button>
-   ${seat?`<div class="picker-links"><button type="button" class="text-button picker-clear" data-action="select-seat" data-seat="${seat}" data-person="">清空这个座位</button><button type="button" class="text-button" data-action="unseated-mode">只记同桌 ${icon('chevron-right',15)}</button></div>`:selected.length?'<button class="text-button picker-clear" type="button" data-action="clear-unseated">清空座次不详名单</button>':''}
-  </form></dialog>`;
+ const nameRow=`<div class="picker-name-row"><label class="qe-field">${names.length?'或者新建':'名字'}<input name="name" maxlength="30" autocomplete="off" placeholder="输入名字" value="${esc(current)}"></label>${names.length?'<button type="button" data-action="open-picker-list">选已有牌友</button>':''}</div>`;
+ const genderChoices=`<div class="qe-choices seat-gender" role="group" aria-label="性别">${choice('male','男')}${choice('female','女')}${choice('','不记')}</div>`;
+ const links=seat?`<button type="button" class="text-button" data-action="unseated-mode">记不清座位？只记谁在桌上 ›</button><button type="button" class="text-button picker-clear" data-action="select-seat" data-seat="${seat}" data-person="">清空这个座位</button>`:selected.length?'<button class="text-button picker-clear" type="button" data-action="clear-unseated">清空座次不详名单</button>':'';
+ const existing=`<section class="picker-existing-view" hidden><div class="picker-list-head"><b>${seat?'选择已有牌友':'选择同桌牌友'}</b><button type="button" data-action="back-to-picker-new">返回输入</button></div><label class="qe-field picker-search">搜索牌友<input type="search" data-field="picker-query" placeholder="输入昵称搜索" autocomplete="off"></label><div class="seat-list picker-search-results">${options}</div><p class="picker-no-match" hidden>没有找到匹配的牌友</p><p class="picker-error" data-form-error role="alert"></p>${seat?'':'<button class="primary" type="submit">确定已选牌友</button>'}</section>`;
+ return `<dialog class="seat-picker" aria-labelledby="picker-title"><form method="dialog" ${seat?`data-seat-form="${seat}"`:'data-unseated-form'}><header><h2 id="picker-title">${seat?'选择'+positions[seat]:'同桌有谁'}</h2><button type="button" data-action="close-picker" aria-label="关闭" title="关闭">${icon('x',20)}</button></header>${seat?'':'<p>可多选，和已定座的牌友合计最多三位。</p>'}<section class="picker-new-view">${nameRow}<p class="picker-error" data-form-error role="alert"></p>${genderChoices}<button class="primary" type="submit">确定</button>${links}</section>${existing}</form></dialog>`;
 }
 export function unseatedChoices(people,selected=[],selectedIds=[]){return pickerForm(people,{selected,selectedIds})}
 export function seatChoices(people,seat,current='',currentId=''){return pickerForm(people,{seat,current,currentId})}

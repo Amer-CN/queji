@@ -202,7 +202,9 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
     try{
       probe=await expiredSessionOffline(initial);
       if(probe.result)return probe.result;
-      if(probe.denied)return failure('session_invalid');
+      // A rejected expired access token is not proof that its refresh token is
+      // revoked. Let the persistent SDK attempt refresh, but keep `denied`
+      // sticky so a later network failure cannot fall back to the stale cache.
       const result=await sdk.auth.getSession();
       if(result.error){
         const current=persistedSession();

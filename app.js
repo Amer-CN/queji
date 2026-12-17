@@ -15,7 +15,7 @@ const listen=(target,name,handler)=>target.addEventListener(name,handler,{signal
 const main=document.querySelector('#main'),toast=document.querySelector('#toast');
 const tabs={table:['桌边','notebook-pen'],history:['牌局','book-open-text'],friends:['牌友','users-round'],report:['复盘','chart-no-axes-column-increasing']};
 const today=()=>localISO(new Date());
-const state={today:today(),month:today().slice(0,7),date:null,filter:'all',limit:30,allPending:false,query:'',friend:'',seat:'all',sort:'count',anchor:today(),unit:'month',journalView:'list',directory:false};
+const state={today:today(),month:today().slice(0,7),date:null,filter:'all',limit:30,allPending:false,query:'',friend:'',seat:'all',sort:'count',anchor:today(),unit:'month',journalView:'list',directory:false,directoryBase:null,directoryDrafts:Object.create(null),directoryOpenIds:new Set(),directoryError:'',directorySaving:false,directoryConflict:false};
 // Keep an explicit, in-memory selection per mounted ledger. Follow renames by ID.
 const party={seats:{},companions:[]};
 function resetSeats(){party.seats={};party.companions=[]}
@@ -44,13 +44,64 @@ function render(){
     main.innerHTML=tableDashboard(rs,{...state,tableTrio:seats,tableCompanions:companions,month:state.today.slice(0,7)},book.people);
   }
   if(tab==='history')main.innerHTML=heading(tab)+journal(rs,state);
-  if(tab==='friends')main.innerHTML=state.directory?directoryPage(book,{query:state.query}):heading(tab)+friends(rs,{...state,people:book.people});
+   if(tab==='friends')main.innerHTML=state.directory?directoryPage(state.directoryBase?.book||book,{query:state.query,drafts:state.directoryDrafts,openIds:state.directoryOpenIds,error:state.directoryError,saving:state.directorySaving,conflict:state.directoryConflict}):heading(tab)+friends(rs,{...state,people:book.people});
   if(tab==='report')main.innerHTML=heading(tab)+report(rs,{...state,people:book.people});
   if(snap.legacyChanges.length)main.insertAdjacentHTML('afterbegin','<aside class="legacy-conflict"><b>首版页面另有更改</b><button data-action="backup">查看差异与备份</button></aside>');
 }
-function accept(next,msg){if(!alive)return;snap=next;problem='';render();if(msg)announce(msg)}
-async function write(next,msg,base=snap){if(!alive)throw new Error('账本已关闭，请重新登录。');const saved=await repository.commit(base,next);if(!alive)throw new Error('账本已关闭。');accept(saved,msg)}
-function backup(trigger){if(account){Promise.resolve(account.onBackup?.(trigger)||account.onSettings?.(trigger)).catch(error=>announce(error.message));return}if(!snap){rescue(trigger);return}openTableBackup({store,initial:snap,offlineReady,trigger,onUpdated:s=>accept(s,'已更新本机账本')})}
+ function accept(next,msg){if(!alive)return;if(state.directory&&state.directoryBase&&(state.directoryBase.raw!==next.raw||state.directoryBase.legacyRaw!==next.legacyRaw)){if(directoryChanges().length){state.directoryConflict=true;state.directoryError='账本已在其他页面更新；当前草稿已保留。请返回牌友页后重新打开管理牌友。'}else{state.directoryBase=next;state.directoryConflict=false}}snap=next;problem='';render();if(msg)announce(msg)}
+ async function write(next,msg,base=snap,afterCommit=()=>{}){if(!alive)throw new Error('账本已关闭，请重新登录。');const saved=await repository.commit(base,next);if(!alive)throw new Error('账本已关闭。');afterCommit(saved);accept(saved,msg)}
+ function directoryChanges(){
+   const book=state.directoryBase?.book||snap?.book;if(!book)return [];
+   return book.people.flatMap(person=>{
+     const draft=state.directoryDrafts[person.id];if(!draft)return [];
+     const name=String(draft.name??person.name).trim(),gender=String(draft.gender??'');
+     return name===person.name&&gender===(person.gender||'')?[]:[{id:person.id,name,gender}];
+   });
+ }
+ function directoryErrorMessage(error){const message=error?.message||'批量保存失败，请检查修改后重试。';return /昵称重复|已经有这个昵称/.test(message)?'牌友昵称不能重复，请调整后再保存。':message}
+ const directoryConflictMessage='账本已在其他页面更新；当前草稿已保留。请返回牌友页后重新打开管理牌友。';
+ const isDirectoryConflict=error=>/账本已在其他页面更改|首版账本.*更改|并行更改|写入期间发生更改/.test(error?.message||'');
+ function confirmDirectoryLeave(){
+   if(state.directorySaving)return false;
+   if(directoryChanges().length&&!window.confirm('有未保存的牌友修改，确定放弃吗？'))return false;
+   state.directoryDrafts=Object.create(null);state.directoryError='';state.directoryOpenIds.clear();state.directoryBase=null;state.directoryConflict=false;return true;
+ }
+ function openDirectoryPage(){if(!state.directory){state.directoryBase=snap;state.directoryDrafts=Object.create(null);state.directoryOpenIds.clear();state.directoryConflict=false}state.directory=true;state.directoryError=''}
+ function updateDirectorySaveBar(){
+   if(!state.directory)return;
+   const count=directoryChanges().length,status=main.querySelector('[data-directory-status]'),button=main.querySelector('[data-action="save-directory"]');
+   if(status)status.textContent=count?`未保存修改：${count} 位`:'没有未保存的修改';
+   if(button){button.textContent=state.directorySaving?'保存中…':count?`保存修改（${count}）`:'保存修改';button.disabled=state.directorySaving||state.directoryConflict||!count}
+ }
+ function rememberDirectoryEdit(event){
+   const field=event.target?.dataset?.field;if(!['directory-name','directory-gender'].includes(field)||!state.directory||!snap)return;
+   const row=event.target.closest('.directory-person'),id=event.target.dataset.personId,person=(state.directoryBase?.book||snap.book).people.find(item=>item.id===id);if(!row||!person)return;
+   const name=row.querySelector('[data-field="directory-name"]')?.value??person.name,gender=row.querySelector('[data-field="directory-gender"]')?.value??person.gender??'';
+   if(name.trim()===person.name&&gender===(person.gender||''))delete state.directoryDrafts[id];
+   else state.directoryDrafts[id]={name,gender};
+   if(!state.directoryConflict)state.directoryError='';row.classList.toggle('is-dirty',Boolean(state.directoryDrafts[id]));
+   const shownName=row.querySelector('[data-directory-summary-name]');if(shownName)shownName.textContent=name.trim()||person.name;
+   const shownGender=row.querySelector('[data-directory-summary-gender]');if(shownGender)shownGender.textContent=({male:'男',female:'女'})[gender]||'不记';
+   const marker=row.querySelector('.directory-dirty-mark');
+   if(state.directoryDrafts[id]&&!marker){const badge=document.createElement('small');badge.className='directory-dirty-mark';badge.textContent='未保存';row.querySelector('.directory-person-name')?.append(badge)}
+   else if(!state.directoryDrafts[id])marker?.remove();
+   const error=main.querySelector('[data-directory-error]');if(error&&!state.directoryConflict)error.textContent='';updateDirectorySaveBar();
+ }
+ main.addEventListener('toggle',event=>{
+   const details=event.target;if(!(details instanceof HTMLDetailsElement)||!details.matches('[data-person-details]'))return;
+   const id=details.dataset.personDetails;if(details.open)state.directoryOpenIds.add(id);else state.directoryOpenIds.delete(id);
+ },{signal:controller.signal,capture:true});
+ listen(document,'click',event=>{
+   const link=event.target.closest('.mobile-nav a');if(!link||!state.directory)return;
+   const target=(link.getAttribute('href')||'').slice(1).split('/')[0];if(target==='friends')return;
+   if(state.directorySaving){event.preventDefault();announce('正在保存牌友修改，请稍候');return}
+   if(!confirmDirectoryLeave())event.preventDefault();else state.directory=false;
+ });
+ listen(window,'beforeunload',event=>{
+   if(!state.directory||(!state.directorySaving&&!directoryChanges().length))return;
+   event.preventDefault();event.returnValue='';
+ });
+ function backup(trigger){if(account){Promise.resolve(account.onBackup?.(trigger)||account.onSettings?.(trigger)).catch(error=>announce(error.message));return}if(!snap){rescue(trigger);return}openTableBackup({store,initial:snap,offlineReady,trigger,onUpdated:s=>accept(s,'已更新本机账本')})}
 function rescue(trigger){if(!store){announce('本机存储不可用，请先检查浏览器权限。');return}openTableBackup({store,initial:null,offlineReady,trigger,onUpdated:s=>accept(s,'已按确认恢复本机账本')})}
 async function edit(trigger,id=null){
   if(!snap||snap.legacyChanges.length){backup(trigger);return}
@@ -113,7 +164,7 @@ function showPicker(seat,trigger,complete,{current='',currentId='',knownSeats=[]
   const setBusy=busy=>{
     saving=busy;d.setAttribute('aria-busy',String(busy));
     if(busy){disabledBeforeBusy=new Map([...d.querySelectorAll('button,input,select,textarea')].map(control=>[control,control.disabled]));for(const control of disabledBeforeBusy.keys())control.disabled=true}
-    else{for(const [control,wasDisabled] of disabledBeforeBusy||[])if(control.isConnected)control.disabled=wasDisabled;disabledBeforeBusy=null;d.querySelector('input[name="name"]')?.focus({preventScroll:true})}
+    else{for(const [control,wasDisabled] of disabledBeforeBusy||[])if(control.isConnected)control.disabled=wasDisabled;disabledBeforeBusy=null;const existing=d.querySelector('.picker-existing-view');(existing&&!existing.hidden?d.querySelector('[data-field="picker-query"]'):d.querySelector('input[name="name"]'))?.focus({preventScroll:true})}
   };
   d.addEventListener('cancel',e=>{if(saving)e.preventDefault()});
   const seatValue=(seat,name,personId)=>{
@@ -125,6 +176,8 @@ function showPicker(seat,trigger,complete,{current='',currentId='',knownSeats=[]
     const el=e.target.closest('[data-action]');if(!el||!d.contains(el))return;
     const {action,seat,person,personId}=el.dataset;if(saving){e.preventDefault();return}
     if(action==='close-picker'){e.preventDefault();d.close();return}
+    if(action==='open-picker-list'){e.preventDefault();pickerError(d,'');d.querySelector('.picker-new-view').hidden=true;d.querySelector('.picker-existing-view').hidden=false;const search=d.querySelector('[data-field="picker-query"]');search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));search.focus();return}
+    if(action==='back-to-picker-new'){e.preventDefault();pickerError(d,'');d.querySelector('.picker-existing-view').hidden=true;d.querySelector('.picker-new-view').hidden=false;d.querySelector('input[name="name"]')?.focus();return}
     if(action==='select-seat'){e.preventDefault();const value=seatValue(seat,person||'',personId);if(value)finish(value);return}
     if(action==='unseated-mode'){
       e.preventDefault();transferred=true;
@@ -139,41 +192,52 @@ function showPicker(seat,trigger,complete,{current='',currentId='',knownSeats=[]
       el.setAttribute('aria-pressed',String(!on));pickerError(d,'');
     }
   });
+  d.addEventListener('input',e=>{
+    if(e.target.matches('[data-field="picker-query"]')){
+      const query=e.target.value.trim().toLocaleLowerCase();let count=0;
+      for(const button of d.querySelectorAll('.picker-search-results [data-person]')){const shown=button.dataset.person.toLocaleLowerCase().includes(query);button.hidden=!shown;if(shown)count++}
+      const empty=d.querySelector('.picker-no-match');if(empty)empty.hidden=count>0;
+    }
+    if(e.target.matches('input[name="name"], [data-field="picker-query"]'))pickerError(d,'');
+  });
   d.addEventListener('submit',async e=>{
     const form=e.target.closest('[data-seat-form],[data-unseated-form]');if(!form)return;e.preventDefault();if(saving)return;pickerError(d,'');
-    const data=new FormData(form),name=String(data.get('name')||'').trim(),gender=String(data.get('gender')||'');
-    const typedId=name?snap.book.people.find(p=>p.name===name)?.id:undefined;
+    const data=new FormData(form),creating=!d.querySelector('.picker-new-view').hidden,name=creating?String(data.get('name')||'').trim():'',gender=creating?String(data.get('gender')||''):'';
     if(form.matches('[data-seat-form]')){
       if(!name){pickerError(d,'请输入名字');return}
-      if(currentId&&name===current&&typedId!==currentId){pickerError(d,'牌友资料已在其他页面更改，请重新选择。');return}
-      const value=seatValue(form.dataset.seatForm,name,typedId);if(!value)return;
+      const existing=snap.book.people.find(person=>person.name===name);
+      if(currentId&&name===current&&existing?.id!==currentId){pickerError(d,'牌友资料已在其他页面更改，请重新选择。');return}
+      if(existing&&existing.id!==currentId){pickerError(d,duplicatePersonMessage(name));return}
+      const value=seatValue(form.dataset.seatForm,name,existing?.id);if(!value)return;
       setBusy(true);try{value.personId=await ensurePerson(name,gender);saving=false;finish(value)}catch(err){setBusy(false);pickerError(d,err.message)}
       return;
     }
     const selected=[...form.querySelectorAll('[data-action="toggle-unseated"][aria-pressed="true"]')];
     const names=selected.map(button=>button.dataset.person),ids=selected.map(button=>button.dataset.personId);
+    if(name&&snap.book.people.some(person=>person.name===name)){pickerError(d,duplicatePersonMessage(name));return}
     if(name)names.push(name);
     if(!names.length){pickerError(d,'请至少选一位牌友');return}
-    const chosenIds=typedId?[...ids,typedId]:ids;
-    if(new Set(names).size!==names.length||names.some(n=>knownSeats.includes(n))||new Set(chosenIds).size!==chosenIds.length||chosenIds.some(id=>knownSeatIds.includes(id))){pickerError(d,'同一牌友不能重复选择');return}
+    if(new Set(names).size!==names.length||names.some(n=>knownSeats.includes(n))||new Set(ids).size!==ids.length||ids.some(id=>knownSeatIds.includes(id))){pickerError(d,'同一牌友不能重复选择');return}
     if(names.length+knownSeats.length>3){pickerError(d,'最多三位同桌牌友');return}
     setBusy(true);try{if(name)ids.push(await ensurePerson(name,gender));saving=false;finish({unseated:names,unseatedIds:ids})}catch(err){setBusy(false);pickerError(d,err.message)}
   });
   d.addEventListener('close',()=>{
     if(saving&&!finished){d.showModal();return}
-    d.remove();if(picker===d)picker=null;if(!finished&&!transferred){finished=true;complete(null)}
+    clearTimeout(d.pickerErrorTimer);d.remove();if(picker===d)picker=null;if(!finished&&!transferred){finished=true;complete(null)}
     if(!transferred)queueMicrotask(()=>{const target=trigger?.isConnected?trigger:focusAfter?.();target?.focus({preventScroll:true})})
   });
   picker=d;document.body.append(d);d.showModal();
 }
-function pickerError(dialog,message){const box=dialog.querySelector('[data-form-error]');if(box)box.textContent=message||'';else if(message)announce(message)}
+function pickerError(dialog,message){clearTimeout(dialog.pickerErrorTimer);const boxes=dialog.querySelectorAll('[data-form-error]');if(boxes.length)for(const box of boxes)box.textContent=message||'';else if(message)announce(message);if(message)dialog.pickerErrorTimer=setTimeout(()=>{if(dialog.isConnected)for(const box of dialog.querySelectorAll('[data-form-error]'))box.textContent=''},2800)}
+function duplicatePersonMessage(name){const person=snap.book.people.find(item=>item.name===name);return person?.archived?'该牌友已存在（已归档），请到牌友管理中恢复后选择':'该牌友已存在，请从已有牌友中选择'}
 async function ensurePerson(name,gender=''){
   const person=snap.book.people.find(p=>p.name===name);
+  if(person?.archived)throw new Error(duplicatePersonMessage(name));
   if(!person){
     const next=table.addPerson(snap.book,name,gender);
     await write(next,'已添加牌友');return next.people.find(p=>p.name===name).id;
   }
-  if((person.gender||'')!==gender||person.archived)await write(table.changePerson(snap.book,person.id,{gender,archived:false}),'已更新牌友');
+  if((person.gender||'')!==gender)await write(table.changePerson(snap.book,person.id,{gender}),'已更新牌友');
   return person.id;
 }
 function choose(seat,{trigger,...context}){return new Promise(resolve=>showPicker(seat,trigger,resolve,context))}
@@ -189,10 +253,11 @@ function nearestChartDay(svg,clientX,clientY){const matrix=svg?.getScreenCTM();i
 function showDay(d){if(!validDate(d))return;Object.assign(state,{date:d,month:d.slice(0,7),allPending:false,filter:'all',limit:30})}
 function navigate(key){if(location.hash==='#'+key)render();else location.hash=key}
 function lookupFriend(){const [page,name]=location.hash.slice(1).split('/');if(page==='friends'&&name){try{state.friend=decodeURIComponent(name)}catch{state.friend=''}}else state.friend=''}
-listen(document,'click',async e=>{
-  const el=e.target.closest('[data-action]');if(!el||el.closest('dialog'))return;
-  const {action:a,id,seat,person}=el.dataset;
-  try{
+ listen(document,'click',async e=>{
+    const el=e.target.closest('[data-action]');if(!el||el.closest('dialog'))return;
+    const {action:a,id,seat,person}=el.dataset;
+    try{
+    if(state.directorySaving){announce('正在保存牌友修改，请稍候');return}
     if(a==='account'){account?.onSettings?.(el);return}if(a==='backup'||a==='rescue'){backup(el);return}if(!snap)return;
     if(a==='export-legacy'){if(snap.legacyRaw!==null){downloadJSON(snap.legacyRaw,'雀迹-首版原始备份.json');legacyDownloaded=true;render()}return}
     if(a==='migrate'){if(legacyDownloaded)await write(snap.book,'原账已保留');return}
@@ -215,10 +280,32 @@ listen(document,'click',async e=>{
       main.querySelector('[data-action="journal-view"][aria-pressed="true"]')?.focus({preventScroll:true});return;
     }
     if(a==='friend-records'){navigate('friends/'+encodeURIComponent(el.dataset.person||''));return}
-    if(a==='directory'||a==='directory-back'){state.directory=a==='directory';render();return}
+    if(a==='directory'){openDirectoryPage();render();return}
+    if(a==='directory-back'){if(!confirmDirectoryLeave())return;state.directory=false;render();return}
+    if(a==='save-directory'){
+      const changes=directoryChanges();if(!changes.length)return;
+      if(state.directoryConflict){state.directoryError='账本已在其他页面更新；请返回牌友页后重新打开管理牌友。';render();return}
+      const base=state.directoryBase||snap;state.directorySaving=true;state.directoryError='';
+      for(const control of main.querySelectorAll('.directory-management input,.directory-management select,.directory-management button'))control.disabled=true;
+      updateDirectorySaveBar();
+      try{
+        const next=table.changePeople(base.book,changes);
+        await write(next,`已保存 ${changes.length} 位牌友修改`,base,saved=>{state.directoryDrafts=Object.create(null);state.directoryError='';state.directorySaving=false;state.directoryBase=saved;state.directoryConflict=false});
+      }catch(err){state.directorySaving=false;if(isDirectoryConflict(err))state.directoryConflict=true;state.directoryError=state.directoryConflict?directoryConflictMessage:directoryErrorMessage(err);render()}
+      return;
+    }
     if(a==='directory-query-clear'){state.query='';render();main.querySelector('[data-field="directory-query"]')?.focus({preventScroll:true});return}
-    if(a==='directory-open'){if(route()==='friends'){state.directory=true;render()}else{state.openDirectory=true;navigate('friends')}return}
-    if(a==='archive-person'||a==='unarchive-person'){await write(table.changePerson(snap.book,id,{archived:a==='archive-person'}),a==='archive-person'?'已归档，历史不变':'已恢复牌友');return}
+    if(a==='directory-open'){if(route()==='friends'){openDirectoryPage();render()}else{state.directoryBase=snap;state.directoryDrafts=Object.create(null);state.directoryOpenIds.clear();state.directoryConflict=false;state.openDirectory=true;navigate('friends')}return}
+    if(a==='archive-person'||a==='unarchive-person'){
+      if(state.directoryConflict){announce('牌友名单已在其他页面更新，请返回后重新打开管理牌友');return}
+      const discardDraft=a==='archive-person'&&directoryChanges().some(change=>change.id===id);
+      if(discardDraft){
+        if(!window.confirm('这位牌友有未保存修改。归档会放弃此人的修改，继续吗？'))return;
+        state.directoryError='';
+      }
+      const base=state.directoryBase||snap;
+      await write(table.changePerson(base.book,id,{archived:a==='archive-person'}),a==='archive-person'?'已归档，历史不变':'已恢复牌友',base,saved=>{if(discardDraft)delete state.directoryDrafts[id];state.directoryBase=saved;state.directoryConflict=false});return;
+    }
     if(a==='remove-preset'){await write(table.removePreset(snap.book,id),'已移除常用桌，历史不变');return}
     if(a==='home-pending'){Object.assign(state,{allPending:true,limit:30,date:null,filter:'all',journalView:'list'});navigate('history');return}
     if(a==='month-report'){state.anchor=today();state.unit='month';navigate('report');return}
@@ -234,18 +321,29 @@ listen(document,'click',async e=>{
     else if(a==='all-pending')Object.assign(state,{allPending:true,limit:30});
     else if(a==='more')state.limit+=30;else return;render();
     if(a==='day'&&state.date)main.querySelector('.records-section')?.scrollIntoView({block:'start'});
-  }catch(err){announce(err.message||'操作未完成')}
+     }catch(err){if(state.directory&&isDirectoryConflict(err)){state.directoryConflict=true;state.directoryError=directoryConflictMessage;render();return}announce(err.message||'操作未完成')}
 });
-listen(document,'change',e=>{const f=e.target.dataset.field,v=e.target.value;if(f==='filter')Object.assign(state,{filter:v,allPending:false,limit:30});else if(f==='report-date'){if(validDate(v))state.anchor=v;else if(v==='')state.anchor=today();else return}else if(f==='friend-seat')state.seat=v;else if(f==='friend-sort')state.sort=v;else return;render()});
-listen(document,'submit',async e=>{
-  const f=e.target.closest('[data-directory-form]');if(!f)return;e.preventDefault();f.querySelectorAll('[data-form-error]').forEach(box=>box.textContent='');
-  const d=new FormData(f),gender=String(d.get('gender')||'');
-  try{const k=f.dataset.directoryForm;if(k==='add-person')await write(table.addPerson(snap.book,d.get('name'),gender),'已添加牌友');else if(k==='rename')await write(table.changePerson(snap.book,d.get('id'),{name:d.get('name'),gender}),'已保存，原场未变');else if(k==='preset')await write(table.setPreset(snap.book,d.get('name'),[1,2,3].map(i=>d.get(`person${i}`))),'常用桌已保存')}
-  catch(err){const box=f.querySelector('[data-form-error]');if(box)box.textContent=err.message||'保存失败，请重试。';else announce(err.message)}
-});
+ listen(document,'change',e=>{const f=e.target.dataset.field,v=e.target.value;if(f==='directory-name'||f==='directory-gender'){rememberDirectoryEdit(e);return}if(f==='filter')Object.assign(state,{filter:v,allPending:false,limit:30});else if(f==='report-date'){if(validDate(v))state.anchor=v;else if(v==='')state.anchor=today();else return}else if(f==='friend-seat')state.seat=v;else if(f==='friend-sort')state.sort=v;else return;render()});
+ listen(document,'submit',async e=>{
+   const f=e.target.closest('[data-directory-form]');if(!f)return;e.preventDefault();f.querySelectorAll('[data-form-error]').forEach(box=>box.textContent='');
+   const d=new FormData(f),gender=String(d.get('gender')||'');
+   try{const k=f.dataset.directoryForm;if(k==='add-person'){
+     if(state.directoryConflict)throw new Error('牌友名单已在其他页面更新，请返回后重新打开管理牌友。');
+     state.directoryError='';const base=state.directoryBase||snap;
+     await write(table.addPerson(base.book,d.get('name'),gender),'已添加牌友',base,saved=>{state.directoryBase=saved;state.directoryConflict=false});
+   }else if(k==='preset')await write(table.setPreset(snap.book,d.get('name'),[1,2,3].map(i=>d.get(`person${i}`))),'常用桌已保存')}
+   catch(err){if(state.directory&&isDirectoryConflict(err)){state.directoryConflict=true;state.directoryError=directoryConflictMessage;const status=main.querySelector('[data-directory-error]');if(status)status.textContent=directoryConflictMessage}const box=f.querySelector('[data-form-error]');if(box)box.textContent=err.message||'保存失败，请重试。';else announce(err.message)}
+ });
 function search(e){const field=e.target.dataset.field;if(!['friend-query','directory-query'].includes(field)||e.isComposing)return;state.query=e.target.value;const pos=e.target.selectionStart;render();const input=main.querySelector(`[data-field="${field}"]`);input?.focus({preventScroll:true});if(input&&pos!==null)input.setSelectionRange(pos,pos)}
-listen(document,'input',search);listen(document,'compositionend',search);
-listen(window,'hashchange',()=>{state.directory=!!state.openDirectory;state.openDirectory=false;lookupFriend();render();window.scrollTo(0,0);main.focus({preventScroll:true})});
+ listen(document,'input',e=>{rememberDirectoryEdit(e);search(e)});listen(document,'compositionend',search);
+ let previousHash=location.hash;
+ listen(window,'hashchange',()=>{
+   if(state.directory&&route()!=='friends'){
+     if(state.directorySaving||!confirmDirectoryLeave()){location.hash=previousHash;return}
+     state.directory=false;
+   }
+   previousHash=location.hash;if(state.openDirectory)state.directory=true;state.openDirectory=false;lookupFriend();render();window.scrollTo(0,0);main.focus({preventScroll:true});
+ });
 async function reload(){const before=snap?.raw,old=snap?.legacyRaw,day=state.today;await load();if(before!==snap?.raw||old!==snap?.legacyRaw||day!==today()||problem)render()}
 listen(window,'storage',e=>{if([STORAGE_KEY,table.TABLE_STORAGE_KEY,null].includes(e.key))reload()});listen(document,'visibilitychange',()=>{if(!document.hidden)reload()});
 await load();if(!alive)return;lookupFriend();render();
