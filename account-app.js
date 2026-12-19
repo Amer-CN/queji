@@ -1,6 +1,5 @@
 import {updateAccountStatus} from './account-status.js';
-import {inspectDeviceLedger,matchesDeviceLedgerFingerprint} from './device-ledger-migration.js';
-import {canonicalPayload,payloadFromBook} from './sync-merge.js';
+import {STORAGE_KEY,TABLE_STORAGE_KEY} from './storage-keys.js';
 
 export function createDeletionCompletion({owner,isCurrent,getSession,signOut}){
  return async()=>{
@@ -15,16 +14,44 @@ export function createDeletionCompletion({owner,isCurrent,getSession,signOut}){
 
 export async function startAccountApp(config,dependencies={}){
  const main=document.querySelector('#main'),nav=document.querySelector('.mobile-nav');
+ function showOpening(text){
+  const area=document.createElement('section');area.className='startup-screen';area.setAttribute('role','status');area.setAttribute('aria-live','polite');
+  const heading=document.createElement('h1');heading.textContent='雀迹';const message=document.createElement('p');message.textContent=text;
+  area.append(heading,message);main.replaceChildren(area);
+ }
+ showOpening('正在确认登录状态…');
  const auth=dependencies.auth||(await import('./auth-client.js')).createAuthClient(config);
  const mount=dependencies.mountAuthUI||(await import('./auth-ui.js')).mountAuthUI;
- const openStore=dependencies.openStore||(await import('./account-store.js')).openAccountStore;
- const createRepository=dependencies.createRepository||(await import('./account-repository.js')).createAccountRepository;
- const startBookApp=dependencies.startApp||(async options=>(await import('./app.js')).startApp(options));
  const projectRef=new URL(config.supabaseUrl).origin;
-   let disposed=false,generation=0,active=null,forms=null,pendingLogout=null,logoutUnresolved=false,bootstrapping=true,bootAuthChanged=false,bootOwnerId=null,bootAuthChangeResolver,status={status:'syncing'};
-   const bootAuthChangeSignal=new Promise(resolve=>bootAuthChangeResolver=resolve);
+  let accountModulesPromise,accountModulesFailed=false,inspectDeviceLedger,matchesDeviceLedgerFingerprint,canonicalPayload,payloadFromBook;
+   let disposed=false,generation=0,active=null,forms=null,pendingLogout=null,logoutUnresolved=false,bootstrapping=true,bootAuthChanged=false,bootOwnerId=null,bootAuthChangeResolver,lastVerifiedSession=null,status={status:'syncing'};
+    const bootAuthChangeSignal=new Promise(resolve=>bootAuthChangeResolver=resolve);
   const MIGRATION_RETRY=Symbol('migration-retry');
- const cleanups=[];
+  const cleanups=[];
+  async function loadAccountModules(){
+   if(!accountModulesPromise){
+    accountModulesFailed=false;
+    const loading=(async()=>{
+     const {coreInfo}=await import('./core.js'),core=coreInfo();
+     if(core.abi!==1||core.schema!==2)throw new Error('WASM 核心版本与当前账本格式不兼容。');
+     const [store,repository,app,migration,merge]=await Promise.all([
+      import('./account-store.js'),import('./account-repository.js'),import('./app.js'),
+      import('./device-ledger-migration.js'),import('./sync-merge.js')
+     ]);
+     inspectDeviceLedger=migration.inspectDeviceLedger;
+     matchesDeviceLedgerFingerprint=migration.matchesDeviceLedgerFingerprint;
+     canonicalPayload=merge.canonicalPayload;payloadFromBook=merge.payloadFromBook;
+     return {
+      openStore:dependencies.openStore||store.openAccountStore,
+      createRepository:dependencies.createRepository||repository.createAccountRepository,
+     startBookApp:dependencies.startApp||app.startApp
+     };
+    })();
+    accountModulesPromise=loading;
+    try{return await loading}catch(error){if(accountModulesPromise===loading)accountModulesPromise=null;accountModulesFailed=true;throw error}
+   }
+   return accountModulesPromise;
+  }
  document.body.classList.add('account-mode');
   const toolbar=document.querySelector('.account-toolbar'),settingsButton=toolbar?.querySelector('[data-account-settings]');
   if(toolbar){toolbar.hidden=false;cleanups.push(()=>{toolbar.hidden=true})}
@@ -74,20 +101,21 @@ export async function startAccountApp(config,dependencies={}){
    }
    }finally{old.app?.dispose({disposeRepository:false});await old.repository.dispose()}
  }
- function showAuth(){
-  if(disposed||logoutUnresolved)return;forms?.destroy();hidePrivate();updateAccountStatus({message:'登录账号'});
+  function showAuth(){
+   if(disposed||logoutUnresolved)return;if(forms&&!active)return;forms?.destroy();hidePrivate();updateAccountStatus({message:'登录账号'});
   const ticket=generation;
-  forms=mount({container:main,auth,config,onMessage:message,onAuthenticated:()=>void reloadSession(),
-   loadDeletionReceipts:async()=>{const {createAccountDeletion}=await import('./account-deletion.js');if(disposed||ticket!==generation||active)return [];const flow=createAccountDeletion({auth,config}),receipts=await flow.getPendingReceipts();return !disposed&&ticket===generation&&!active?receipts:[]},
+   forms=mount({container:main,auth,config,onMessage:message,onAuthenticated:session=>{if(session?.user?.id&&session.user.email_confirmed_at)lastVerifiedSession=session;void reloadSession()},
+    loadDeletionReceipts:async()=>{const {createAccountDeletion}=await import('./account-deletion.js');if(disposed||ticket!==generation||active)return [];const flow=createAccountDeletion({auth,config}),receipts=await flow.getPendingReceipts();return !disposed&&ticket===generation&&!active?receipts:[]},
    onDeletionRecovery:async receipt=>{if(disposed||ticket!==generation||active||forms===null)return;const currentForms=forms;const {createAccountDeletion,openDeletionRecovery}=await import('./account-deletion.js');if(disposed||ticket!==generation||active||forms!==currentForms)return;const flow=createAccountDeletion({auth,config});openDeletionRecovery({config,receipt,isCurrent:()=>!disposed&&ticket===generation&&!active&&forms===currentForms,onResolved:async selected=>{if(disposed||ticket!==generation||active||forms!==currentForms)return;const cleared=await flow.clearCompleted({userId:selected.userId,operationId:selected.operationId,isCurrent:()=>!disposed&&ticket===generation&&!active&&forms===currentForms});if(disposed||ticket!==generation||active||forms!==currentForms||!cleared)return;forms?.destroy();forms=null;showAuth()}})}
   });
  }
- function showUnavailable(text,expectedSession=null){
-  hidePrivate();const area=document.createElement('section');area.className='read-error';
+  function showUnavailable(text,expectedSession=null,reloadPage=false){
+   expectedSession=expectedSession||active?.session||lastVerifiedSession;
+   hidePrivate();const area=document.createElement('section');area.className='read-error';
   const heading=document.createElement('h1');heading.textContent='需要联网读取账本';
   const explanation=document.createElement('p');explanation.textContent=text;
-  const retry=document.createElement('button');retry.className='primary';retry.textContent='重新读取';retry.onclick=()=>void reloadSession();
-  const logout=document.createElement('button');logout.textContent='退出账号';logout.onclick=()=>void signOut({preserveUnsynced:true,expectedSession});
+   const retry=document.createElement('button');retry.className='primary';retry.textContent='重新读取';retry.onclick=()=>reloadPage?globalThis.location.reload():void reloadSession();
+   const logout=document.createElement('button');logout.textContent='退出账号';logout.onclick=()=>expectedSession?void signOut({preserveUnsynced:true,expectedSession}):void sealUnresolvedSession();
   area.append(heading,explanation,retry,logout);main.append(area);updateAccountStatus({status:'unavailable'});
  }
  function sealChangedOwner(repository){
@@ -219,6 +247,9 @@ export async function startAccountApp(config,dependencies={}){
   if(row.deviceMigration){if(['prepared','sent','conflict'].includes(row.deviceMigration.status)){owner.migrationFence=true;return {kind:row.deviceMigration.status==='conflict'?'conflict':'resume'}}owner.migrationFence=false;return {kind:'ordinary'}}
   if(journal&&migrationTerminal(journal.status)){owner.migrationFence=false;return {kind:'ordinary'}}
   owner.migrationFence=true;
+  if(!journal&&!row.deviceMigration){
+   try{if(globalThis.localStorage.getItem(STORAGE_KEY)===null&&globalThis.localStorage.getItem(TABLE_STORAGE_KEY)===null){owner.migrationFence=false;return {kind:'ordinary'}}}catch{}
+  }
   if(journal?.status==='source_changed')return migrationChoice(owner,{sourceChanged:true,account:row,journal});
   if(journal&&journal.status!=='claimed')throw new Error('首次同步记录不完整，本机副本已保留。');
    const verifiedBefore=await verifiedOwnerSnapshot(owner,row.sessionGeneration);if(verifiedBefore===MIGRATION_RETRY)throw new Error('暂时无法安全确认当前账号，请检查网络后重试。');if(!verifiedBefore)return 'stale';
@@ -263,61 +294,73 @@ export async function startAccountApp(config,dependencies={}){
   async function activate(result,ticket){
   if(logoutUnresolved)return;
   const data=result?.data||{},session=data.session;
-  if(result?.error||!session){await release();if(ticket===generation)showAuth();return}
-  const user=data.user||session.user;if(!user?.id){showAuth();return}
+   if(result?.error||!session){await release();if(ticket===generation)showAuth();return}
+   const user=data.user||session.user;if(!user?.id){showAuth();return}
+   if(data.verified===true&&session.user?.id===user.id)lastVerifiedSession=session;
    const localOnly=data.localOnly===true||localOnlyPreferenceFor(user.id);
     if(!active?.starting&&active?.userId===user.id){
-     const owner=active;owner.session=session;owner.generation=ticket;
-     if(localOnly&&!owner.localOnly){owner.localOnly=true;owner.identityPending=false;owner.fastOpen=true;owner.repository?.engine?.pause?.();status={status:'local_only'};updateAccountStatus(status)}
-     if(!main.querySelector('.table-page')&&owner.repository&&sessionOwnerIsCurrent(owner)){
-      owner.app?.dispose({disposeRepository:false});owner.app=await startBookApp({repository:owner.repository,account:{onSettings:settings,onBackup:backup}});
-      if(!sessionOwnerIsCurrent(owner)||ticket!==generation){owner.app?.dispose({disposeRepository:false});if(active===owner)hidePrivate();return}
-      owner.starting=false;if(nav)nav.hidden=false;
+      const owner=active;owner.session=session;owner.generation=ticket;
+      if(localOnly&&!owner.localOnly){owner.localOnly=true;owner.identityPending=false;owner.fastOpen=true;owner.repository?.engine?.pause?.();status={status:'local_only'};updateAccountStatus(status)}
+      if(!main.querySelector('.table-page')&&owner.repository&&sessionOwnerIsCurrent(owner)){
+       const startBookApp=dependencies.startApp||(await import('./app.js')).startApp;if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
+       owner.app?.dispose({disposeRepository:false});owner.app=await startBookApp({repository:owner.repository,account:{onSettings:settings,onBackup:backup}});
+       if(!sessionOwnerIsCurrent(owner)||ticket!==generation){owner.app?.dispose({disposeRepository:false});if(active===owner)hidePrivate();return}
+       owner.starting=false;if(nav)nav.hidden=false;
+      }
+      if(owner.fastOpen&&!owner.localOnly)await completeFastOwner(owner,result,ticket);
+      return;
      }
-     return;
-    }
   await release();if(ticket!==generation||disposed)return;
-  forms?.destroy();forms=null;hidePrivate();updateAccountStatus({status:'syncing'});
-    let store,repository,owner;
-    try{
-     store=await openStore({indexedDB:globalThis.indexedDB,projectRef,userId:user.id});
-      const cached=data.verified&&!localOnly?null:await store.load();
-     if(ticket!==generation||disposed){store.close();return}
-     if(!data.verified&&!(data.offline&&cached.remoteKnown)){store.close();showUnavailable('此设备还没有可用的账号副本。请联网验证登录并下载账本后使用。',session);return}
-     if(localOnly&&!cached?.remoteKnown){store.close();showUnavailable('此设备还没有可用的账号副本。请联网验证登录并下载账本后使用。',session);return}
-       const isAllowed=()=>Boolean(owner&&owner.userId===user.id&&(owner.migrationFence?migrationOwnerIsCurrent(owner):sessionOwnerIsCurrent(owner))&&!owner.localOnly&&!localOnlyPreferenceFor(user.id)&&!owner.identityPending);
-      const apiClient=dependencies.createDataClient?dependencies.createDataClient({config,auth,ownerId:user.id,isAllowed}):(await import('./owner-data-client.js')).createOwnerDataClient({config,auth,ownerId:user.id,isAllowed});
+   forms?.destroy();forms=null;hidePrivate();showOpening('正在读取账本…');updateAccountStatus({status:'syncing'});
+   let store,repository,owner;
+   try{
+    const {openStore,createRepository,startBookApp}=await loadAccountModules();
+    if(ticket!==generation||disposed)return;
+    store=await openStore({indexedDB:globalThis.indexedDB,projectRef,userId:user.id});
+    const cached=data.verified&&!localOnly?null:await store.load();
+    if(ticket!==generation||disposed){store.close();return}
+    if(!data.verified&&!(data.offline&&cached?.remoteKnown)){store.close();showUnavailable('此设备还没有可用的账号副本。请联网验证登录并下载账本后使用。',session);return}
+    if(localOnly&&!cached?.remoteKnown){store.close();showUnavailable('此设备还没有可用的账号副本。请联网验证登录并下载账本后使用。',session);return}
+    const isAllowed=()=>Boolean(owner&&owner.userId===user.id&&(owner.migrationFence?migrationOwnerIsCurrent(owner):sessionOwnerIsCurrent(owner))&&!owner.localOnly&&!localOnlyPreferenceFor(user.id)&&!owner.identityPending);
+    const apiClient=dependencies.createDataClient?dependencies.createDataClient({config,auth,ownerId:user.id,isAllowed}):(await import('./owner-data-client.js')).createOwnerDataClient({config,auth,ownerId:user.id,isAllowed});
     const api=dependencies.createApi?dependencies.createApi(apiClient):(await import('./cloud-api.js')).createCloudApi({supabaseClient:apiClient});
     if(ticket!==generation||disposed){store.close();return}
-       owner={userId:user.id,generation:ticket,session,store,repository:null,api,app:null,starting:true,localOnly,identityPending:data.verified!==true&&!localOnly,fastOpen:false};active=owner;
-     repository=await createRepository({store,api,isCurrent:()=>owner.migrationFence?migrationOwnerIsCurrent(owner):sessionOwnerIsCurrent(owner),onState:next=>{
+    owner={userId:user.id,generation:ticket,session,store,repository:null,api,app:null,starting:true,localOnly,identityPending:data.verified!==true&&!localOnly,fastOpen:false};active=owner;
+    repository=await createRepository({store,api,isCurrent:()=>owner.migrationFence?migrationOwnerIsCurrent(owner):sessionOwnerIsCurrent(owner),onState:next=>{
      if(disposed||(active?active.repository!==repository:ticket!==generation))return;status=next;updateAccountStatus(next);
      if(next.code==='owner_changed'||next.status==='owner_changed'){sealChangedOwner(repository)}
      else if(next.code==='forbidden'||next.error?.code==='forbidden'){generation++;hidePrivate();void release().then(showAuth)}
     }});
     owner.repository=repository;
     if(!sessionOwnerIsCurrent(owner)||ticket!==generation){await repository.dispose();return}
-       if(data.verified&&!owner.localOnly){
-      let decision=await prepareDeviceMigration(owner);if(!sessionOwnerIsCurrent(owner)||ticket!==generation||decision==='stale')return;
-      let synchronized=await repository.engine.start();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
+    const mountBook=async()=>{
+     owner.app=await startBookApp({repository,account:{onSettings:settings,onBackup:backup}});
+     if(!sessionOwnerIsCurrent(owner)||ticket!==generation){owner.app?.dispose({disposeRepository:false});return false}
+     owner.starting=false;if(nav)nav.hidden=false;return true;
+    };
+    let decision=null,exposeCachedWhileVerifying=false;
+    if(data.verified&&!owner.localOnly){
+     decision=await prepareDeviceMigration(owner);if(!sessionOwnerIsCurrent(owner)||ticket!==generation||decision==='stale')return;
+     const local=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
+      if((decision.kind==='ordinary'||decision.kind==='later'||decision.kind==='source_changed')&&!owner.migrationFence&&local.remoteKnown){exposeCachedWhileVerifying=true;if(!await mountBook())return}
+     let synchronized=await repository.engine.start();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
      if(decision.kind==='later'){synchronized=await repository.engine.resumeMigrationLater({sessionGeneration:decision.sessionGeneration,sourceHash:decision.sourceHash});if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return}
-      if(synchronized.reason==='source_changed'){
-       const current=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
-       decision=await migrationChoice(owner,{sourceChanged:true,account:current,journal:{userId:owner.userId,sourceHash:synchronized.sourceHash,status:'source_changed'}});if(!sessionOwnerIsCurrent(owner)||ticket!==generation||decision==='stale')return;
-       synchronized=decision.kind==='later'?await repository.engine.resumeMigrationLater({sessionGeneration:decision.sessionGeneration,sourceHash:decision.sourceHash}):await repository.engine.kick();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
-      }
-       const fetched=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;if(!fetched.remoteKnown)throw new Error('尚未取得云端账本，请联网后重试。');if(fetched.deviceMigration&&migrationTerminal(fetched.deviceMigration.status)&&fetched.sessionGeneration===owner.sessionGeneration&&migrationOwnerIsCurrent(owner))owner.migrationFence=false;
-      }
-      owner.app=await startBookApp({repository,account:{onSettings:settings,onBackup:backup}});
-       if(!sessionOwnerIsCurrent(owner)||ticket!==generation){owner.app?.dispose({disposeRepository:false});if(!active||active===owner)hidePrivate();return}
-      owner.starting=false;if(nav)nav.hidden=false;
-       if(owner.localOnly){owner.fastOpen=true;repository.engine.pause?.();status={status:'local_only'};updateAccountStatus(status)}
-       else if(!data.verified&&data.offline&&cached.remoteKnown){owner.fastOpen=true;repository.engine.pause?.();status={status:'identity_pending'};updateAccountStatus(status)}
-       if(data.verified&&!owner.localOnly){const latest=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;if(latest.deviceMigration?.status==='conflict')await showMigrationConflict(owner)}
+     if(synchronized.reason==='source_changed'){
+      exposeCachedWhileVerifying=true;
+      const current=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
+      decision=await migrationChoice(owner,{sourceChanged:true,account:current,journal:{userId:owner.userId,sourceHash:synchronized.sourceHash,status:'source_changed'}});if(!sessionOwnerIsCurrent(owner)||ticket!==generation||decision==='stale')return;
+       if(decision.kind==='later'){synchronized=await repository.engine.resumeMigrationLater({sessionGeneration:decision.sessionGeneration,sourceHash:decision.sourceHash});if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return}
+     }
+     const fetched=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;if(!fetched.remoteKnown)throw new Error('尚未取得云端账本，请联网后重试。');if(fetched.deviceMigration&&migrationTerminal(fetched.deviceMigration.status)&&fetched.sessionGeneration===owner.sessionGeneration&&migrationOwnerIsCurrent(owner))owner.migrationFence=false;
+    }
+    if(!owner.app&&!await mountBook())return;else if(owner.app&&exposeCachedWhileVerifying)owner.starting=false;
+    if(owner.localOnly){owner.fastOpen=true;repository.engine.pause?.();status={status:'local_only'};updateAccountStatus(status)}
+    else if(!data.verified&&data.offline&&cached?.remoteKnown){owner.fastOpen=true;repository.engine.pause?.();status={status:'identity_pending'};updateAccountStatus(status)}
+    if(data.verified&&!owner.localOnly){const latest=await store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;if(latest.deviceMigration?.status==='conflict')await showMigrationConflict(owner)}
    }catch(error){
    if(active?.repository===repository)active=null;
    if(repository)await repository.dispose();else store?.close();
-   if(ticket===generation&&!disposed)showUnavailable(error.message||'云端暂不可用，本机数据已保留。',session);
+    if(ticket===generation&&!disposed){const text=error.message||'云端暂不可用，本机数据已保留。';if(owner&&!owner.localOnly&&cached?.remoteKnown){owner.fastOpen=true;owner.identityPending=true;owner.starting=false;if(nav)nav.hidden=false;status={status:'identity_pending'};updateAccountStatus(status);message(text);if(!owner.app){owner.app=await startBookApp({repository,account:{onSettings:settings,onBackup:backup}});if(sessionOwnerIsCurrent(owner))owner.starting=false}return}showUnavailable(text,session,accountModulesFailed)}
   }
   }
   async function completeFastOwner(owner,result,ticket){
@@ -341,7 +384,7 @@ export async function startAccountApp(config,dependencies={}){
      synchronized=decision.kind==='later'?await owner.repository.engine.resumeMigrationLater({sessionGeneration:decision.sessionGeneration,sourceHash:decision.sourceHash}):await owner.repository.engine.kick();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;
     }
     const fetched=await owner.store.load();if(!sessionOwnerIsCurrent(owner)||ticket!==generation)return;if(!fetched.remoteKnown)throw new Error('尚未取得云端账本，请联网后重试。');if(fetched.deviceMigration&&migrationTerminal(fetched.deviceMigration.status)&&fetched.sessionGeneration===owner.sessionGeneration&&migrationOwnerIsCurrent(owner))owner.migrationFence=false;
-    if(!main.querySelector('.table-page')){owner.app?.dispose({disposeRepository:false});owner.app=await startBookApp({repository:owner.repository,account:{onSettings:settings,onBackup:backup}});if(!sessionOwnerIsCurrent(owner)||ticket!==generation){owner.app?.dispose();return}if(nav)nav.hidden=false}
+    if(!main.querySelector('.table-page')){const startBookApp=dependencies.startApp||(await import('./app.js')).startApp;owner.app?.dispose({disposeRepository:false});owner.app=await startBookApp({repository:owner.repository,account:{onSettings:settings,onBackup:backup}});if(!sessionOwnerIsCurrent(owner)||ticket!==generation){owner.app?.dispose();return}if(nav)nav.hidden=false}
     owner.fastOpen=false;owner.starting=false;status=synchronized;updateAccountStatus(status);
     if(fetched.deviceMigration?.status==='conflict')await showMigrationConflict(owner);
    }catch(error){if(sessionOwnerIsCurrent(owner)&&ticket===generation){owner.starting=false;status={status:'unavailable'};updateAccountStatus(status);message(error.message||'身份确认后同步暂不可用，本机数据已保留。')}}
@@ -354,9 +397,9 @@ export async function startAccountApp(config,dependencies={}){
    function retryFastIdentity(owner){if(owner?.fastOpen&&!owner.localOnly&&!owner.verificationPromise)void settleFastIdentity(owner,Promise.resolve().then(()=>auth.getSession()),generation)}
    async function reloadSession(){
     if(logoutUnresolved||disposed)return;
-    const ticket=++generation;try{const result=await auth.getSession();if(ticket!==generation||disposed)return;if(active?.fastOpen){const owner=active;owner.generation=ticket;await completeFastOwner(owner,result,ticket);if(active===owner&&ticket===generation&&!disposed&&!main.querySelector('.table-page'))showUnavailable('当前账号暂时无法验证，请联网后重试。');return}await activate(result,ticket)}catch(error){if(ticket===generation&&!disposed)showUnavailable('暂时无法验证账号，请检查网络后重试。')}
+    const ticket=++generation;try{const result=await auth.getSession();if(ticket!==generation||disposed)return;if(active?.fastOpen){const owner=active;owner.generation=ticket;await completeFastOwner(owner,result,ticket);if(active===owner&&ticket===generation&&!disposed&&!main.querySelector('.table-page'))showUnavailable('当前账号暂时无法验证，请联网后重试。',owner.session);return}await activate(result,ticket)}catch(error){if(ticket===generation&&!disposed)showUnavailable('暂时无法验证账号，请检查网络后重试。',active?.session??null)}
    }
-  const onlineRetry=()=>{if(active?.fastOpen&&!active.localOnly)void reloadSession()};globalThis.addEventListener?.('online',onlineRetry);cleanups.push(()=>globalThis.removeEventListener?.('online',onlineRetry));
+  const onlineRetry=()=>{if(!active||active.localOnly||!(active.fastOpen||active.identityPending))return;const owner=active;void auth.getSession().then(result=>{const session=result?.data?.session,user=result?.data?.user||session?.user;if(active!==owner||!session||result?.error||result?.data?.verified!==true||user?.id!==owner.userId||!sessionOwnerIsCurrent(owner))return;owner.session=session;owner.identityPending=false;void owner.repository?.engine?.start?.()}).catch(()=>{})};globalThis.addEventListener?.('online',onlineRetry);cleanups.push(()=>globalThis.removeEventListener?.('online',onlineRetry));
    function queueBootAuthChange(nextOwner){
     bootAuthChanged=true;
     if((active?.userId??bootOwnerId)!==nextOwner){bootAuthChangeResolver();generation++;hidePrivate()}
@@ -438,13 +481,14 @@ export async function startAccountApp(config,dependencies={}){
   const candidate=cachedSession?.session?.user?.id&&cachedSession.user?.id===cachedSession.session.user.id?cachedSession:null;
   bootOwnerId=candidate?.user?.id??null;
    const initialSession=dependencies.initialSession===undefined?auth.getSession():dependencies.initialSession;
-   if(candidate){
-    const ticket=++generation;await activate({data:{...candidate,verified:false,offline:true},error:null},ticket);
-    if(active?.userId===candidate.user.id&&active.fastOpen){if(!candidate.localOnly&&initialSession)void settleFastIdentity(active,initialSession,ticket)}
-    else if(initialSession!==null)await settleInitialSession(ticket);
-   }else{
-    if(initialSession!==null)await settleInitialSession(++generation);
-   }
+    if(candidate){
+     const ticket=++generation;await activate({data:{...candidate,verified:false,offline:true},error:null},ticket);
+     if(active?.userId===candidate.user.id&&active.fastOpen){if(!candidate.localOnly&&initialSession)void settleFastIdentity(active,initialSession,ticket)}
+     else if(initialSession!==null)await settleInitialSession(ticket);
+    }else{
+     showAuth();
+     if(initialSession!==null)await settleInitialSession(generation);
+    }
    bootstrapping=false;await reconcileBootAuthChange();
  return {auth,async dispose(){if(disposed)return;disposed=true;generation++;forms?.destroy();unsubscribe?.();clearTimeout(messageTimer);for(const fn of cleanups)fn();await release();hidePrivate()}};
 }

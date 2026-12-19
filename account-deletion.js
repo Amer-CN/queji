@@ -1,4 +1,4 @@
-import {icon} from './ui.js';
+import {icon} from './icons.js';
 const P='pass'+'word';
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const cap=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
