@@ -35,13 +35,21 @@ function showFailure(error){
   area.append(heading,intro,message,actions);main.replaceChildren(area);
 }
 try{
+  let accountDependencies=null;
+  const corePromise=import('./core.js');
+  if(runtimeConfig.mode==='account'){
+    const {createAuthClient}=await import('./auth-client.js'),auth=createAuthClient(runtimeConfig,{deferSdkInitialization:true}),cachedSession=auth.getCachedSession();
+    const initialSession=cachedSession.data.localOnly?null:auth.getSession();
+    initialSession?.catch?.(()=>{});
+    accountDependencies={auth,cachedSession,initialSession};
+  }
+  const {coreInfo}=await corePromise;
+  const core=coreInfo();
+  if(core.abi!==1||core.schema!==2)throw new Error('WASM 核心版本与当前账本格式不兼容。');
   if(runtimeConfig.mode==='account'){
     const {startAccountApp}=await import('./account-app.js');
-    await startAccountApp(runtimeConfig);
+    await startAccountApp(runtimeConfig,accountDependencies);
   }else{
-    const {coreInfo}=await import('./core.js');
-    const core=coreInfo();
-    if(core.abi!==1||core.schema!==2)throw new Error('WASM 核心版本与当前账本格式不兼容。');
     const {startApp}=await import('./app.js');
     await startApp();
   }

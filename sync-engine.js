@@ -15,9 +15,9 @@ export function createSyncEngine({store,api,merge=mergePayloads,clock=globalThis
   const key=JSON.stringify([store.projectRef,store.userId]);
   const document=environment.document,eventTarget=environment.window??environment;
   const visible=()=>document?.visibilityState!=='hidden';
-  let token=0,halted=false,started=false,timer=null,retries=0,session=null,migrationLater=null;
+  let token=0,halted=false,started=false,paused=false,timer=null,retries=0,session=null,migrationLater=null;
   const ownerCurrent=()=>{try{return isCurrent()===true}catch{return false}};
-  const live=t=>t===token&&!halted&&ownerCurrent();
+  const live=t=>t===token&&!halted&&!paused&&ownerCurrent();
   const migrationStorage=()=>storage??environment.localStorage??globalThis.localStorage;
   const cancel=()=>{if(timer!==null){clock.clearTimeout(timer);timer=null}};
   function publish(result,t){if(live(t))notify(onState,result);return result}
@@ -150,6 +150,7 @@ export function createSyncEngine({store,api,merge=mergePayloads,clock=globalThis
   }
   function runOnce(){
     if(halted)return Promise.resolve(status('unavailable',{reason:'stopped'}));
+    if(paused)return Promise.resolve(status('unavailable',{reason:'paused'}));
     if(flights.has(key)){
       const t=token,captured=read(t);
       return Promise.all([flights.get(key),captured]).then(async([result,before])=>{
@@ -184,6 +185,7 @@ export function createSyncEngine({store,api,merge=mergePayloads,clock=globalThis
   const online=()=>{if(started)void kick()},visibility=()=>{cancel();if(started&&visible())void kick()};
   return {
     runOnce,kick,
+    pause(){if(halted||paused)return;paused=true;token++;cancel();retries=0},
     async resumeMigrationLater({sessionGeneration,sourceHash}){
       const t=token;let snapshot;
       try{snapshot=await read(t,sessionGeneration)}catch(error){if(error===STALE)return status('unavailable',{reason:'stopped'});throw error}
@@ -193,6 +195,7 @@ export function createSyncEngine({store,api,merge=mergePayloads,clock=globalThis
     },
     start(){
       if(!started){halted=false;started=true;token++;eventTarget.addEventListener?.('online',online);document?.addEventListener?.('visibilitychange',visibility)}
+      if(paused){paused=false;token++}
       return kick();
     },
     stop(){

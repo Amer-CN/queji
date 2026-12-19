@@ -14,13 +14,12 @@ export const cnMonth=ym => `${+ym.slice(0,4)}年${+ym.slice(5,7)}月`;
 export const resultKey=net=>invoke('query.resultKey',{net});
 export const outcome={pending:'待结算',win:'赢',loss:'输',draw:'平'};
 import {invoke} from './core.js';
-import {icon} from './icons.js';
-export {icon} from './icons.js';
 export function historyRows(records,month,date=null,filter='all') {
   return invoke('query.history',{records,month,date,filter});
 }
 export function calendarCells(month,records) {
   return invoke('query.calendar',{month,records});
 }
+export const icon=(name,size=20) => `<svg aria-hidden="true" focusable="false" class="ico" width="${size}" height="${size}" viewBox="0 0 24 24"><use href="./assets/icons.svg#${name}"></use></svg>`;
 export const ib=(action,name,label,attrs='')=>`<button type="button" class="icon-button" data-action="${action}" aria-label="${esc(label)}" title="${esc(label)}" ${attrs}>${icon(name)}</button>`;
 export function namesOf(records){const rows=invoke('query.namesOf',{records});const collator=new Intl.Collator('zh-CN');return rows.sort((a,b)=>b.count-a.count||collator.compare(a.name,b.name)).map(({name})=>name);}

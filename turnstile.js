@@ -29,8 +29,8 @@ export function mountTurnstile({container,siteKey,onToken,onError=()=>{},loader=
     try{
       api=await loader(container.ownerDocument);if(!alive)return;
       widget=api.render(container,{sitekey:siteKey,size:'flexible',theme:'light',language:'zh-cn',
-       callback:token=>{if(alive)onToken(typeof token==='string'&&token?token:null)},
-       appearance:'interaction-only','expired-callback':fail,'timeout-callback':fail,'error-callback':()=>{fail();return true}});
+        callback:token=>{if(alive)onToken(typeof token==='string'&&token?token:null)},
+        'expired-callback':clear,'timeout-callback':fail,'error-callback':()=>{fail();return true}});
     }catch{fail()}
   })();
   return {ready,reset(){clear();if(alive&&widget!==undefined)try{api.reset(widget)}catch{fail()}},destroy(){if(!alive)return;clear();alive=false;if(widget!==undefined)try{api.remove(widget)}catch{}widget=undefined}};
