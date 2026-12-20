@@ -29,6 +29,24 @@ export function addPerson(book,name,gender=''){return invoke('v2.addPerson',{boo
 export function changePerson(book,id,changes={}){
   return invoke('v2.changePerson',{book,id,...(changes.name!==undefined?{name:changes.name}:{}),...(changes.archived!==undefined?{archived:Boolean(changes.archived)}:{}),...(changes.gender!==undefined?{gender:changes.gender||null}:{})});
 }
+export function changePeople(book,changes){
+  if(!Array.isArray(changes))fail('牌友修改列表无效');
+  const byId=new Map();
+  for(const change of changes){
+    if(!change||typeof change!=='object'||typeof change.id!=='string'||!book.people.some(person=>person.id===change.id))fail('找不到这位牌友');
+    if(typeof change.name!=='string')fail('牌友昵称必须是文字');
+    const gender=change.gender??'';
+    if(!['','male','female'].includes(gender))fail('性别只能是男、女或不记');
+    byId.set(change.id,{name:change.name,gender});
+  }
+  const people=book.people.map(person=>{
+    const change=byId.get(person.id);if(!change)return person;
+    const updated={...person,name:change.name};
+    if(change.gender)updated.gender=change.gender;else delete updated.gender;
+    return updated;
+  });
+  return validateBook({...book,people});
+}
 export function setPreset(book,name,people,id=randomId('t')){return invoke('v2.setPreset',{book,id,name,people});}
 export function saveNamed(book,record){
   const existing=new Set(book.people.map(p=>p.name));

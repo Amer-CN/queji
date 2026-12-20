@@ -99,6 +99,13 @@
 .directory-hero{border-bottom:1px solid var(--line);padding-bottom:14px}.directory-hero h1{font:600 26px/1.5 var(--serif)}
 .directory-count{color:var(--muted);font-size:14px;margin-top:6px}
 .directory-management .directory-list{padding:0;list-style:none}.directory-root .directory-person form{padding-inline:0}
+.directory-management .directory-batch-bar{position:sticky;bottom:calc(53px + env(safe-area-inset-bottom,0px));z-index:3;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"status save" "error save";align-items:center;gap:4px 12px;margin-top:12px;padding:10px 0 12px;border-top:1px solid var(--line);background:var(--bg)}
+.directory-batch-status{grid-area:status;min-width:0;color:var(--muted);font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.directory-batch-error{grid-area:error;margin:0;color:var(--red);font-size:13px;line-height:1.4;overflow-wrap:anywhere}.directory-batch-error:empty{display:none}
+.directory-management .directory-batch-save{grid-area:save;min-width:124px;min-height:48px;padding:8px 13px;border:0;border-radius:10px;background:var(--pine);color:#fff;font-size:14px;font-weight:700;text-align:center}
+.directory-management .directory-batch-save:disabled{background:var(--pale);color:var(--muted);cursor:not-allowed}
+@media(min-width:760px){.directory-management .directory-batch-bar{bottom:12px}}
+@media(max-width:360px){.directory-management .directory-batch-bar{grid-template-columns:minmax(0,1fr);grid-template-areas:"status" "error" "save"}.directory-management .directory-batch-save{width:100%}}
 @media(hover:hover) and (pointer:fine){.journal-view .record-row:hover,.journal-view .cal-day:not(.selected):hover,.ins-report summary:hover{background:var(--pale)}}
 @media(prefers-contrast:more){.journal-view,.ins-root,.directory-root{--line:#66746a;--muted:#34483c}.day-heading,.ins-report-results,.ins-profile .ins-summary{border-block:2px solid currentColor}}
 @media(forced-colors:active){.journal-view .cover,.ins-report-results{forced-color-adjust:auto;border:2px solid CanvasText}.journal-view .cover-outcome-bar .outcome-count{border:1px solid CanvasText;padding:3px 5px}.journal-view .cal-day.selected,.journal-switch button[aria-pressed=true],.ins-units [aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}.period-trend svg polyline,.period-trend svg line{stroke:CanvasText}.period-trend svg a circle:nth-child(2){fill:CanvasText;stroke:Canvas}}

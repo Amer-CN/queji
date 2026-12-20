@@ -98,6 +98,21 @@ body:has(dialog[open]) #toast { display:none; }
 .seat-picker .picker-clear { color:var(--muted); }.seat-picker .primary { min-height:48px; font-size:16px; }
 .seat-picker .text-button { padding-inline:2px; font-size:14px; }
 
+/* Keep the quick-create view short and reveal a searchable roster on demand. */
+.seat-picker [hidden] { display:none !important; }
+.seat-picker .picker-new-view,.seat-picker .picker-existing-view { display:grid; gap:10px; min-width:0; }
+.seat-picker .picker-name-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:8px; min-width:0; }
+.seat-picker .picker-name-row>.qe-field { min-width:0; }
+.seat-picker .picker-name-row>button,.seat-picker .picker-list-head button { min-height:44px; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:var(--paper); color:var(--pine); font-size:14px; font-weight:600; white-space:nowrap; }
+.seat-picker .picker-list-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.seat-picker .picker-search { color:var(--muted); font-size:13px; }
+.seat-picker .picker-search-results { grid-template-columns:repeat(2,minmax(0,1fr)); max-height:min(42dvh,330px); overflow:auto; overscroll-behavior:contain; padding:2px; }
+.seat-picker .picker-search-results button { min-width:0; overflow-wrap:anywhere; }
+.seat-picker .picker-search-results button[aria-pressed=true] { border-color:var(--pine); background:var(--pale); font-weight:700; }
+.seat-picker .picker-no-match { margin:0; padding:10px 2px; color:var(--muted); font-size:13px; }
+.seat-picker .picker-error:not(:empty) { padding:7px 10px; border:1px solid #d9b8aa; border-radius:8px; background:#f5e6df; color:#713a30; line-height:1.45; }
+@media(max-width:340px) { .seat-picker .picker-name-row { grid-template-columns:minmax(0,1fr); }.seat-picker .picker-name-row>button { width:100%; }.seat-picker .picker-search-results { grid-template-columns:minmax(0,1fr); } }
+
 /* Non-table routes still use the shared shell and controls. */
 .journal-grid { display:flex; flex-direction:column; gap:16px; margin-top:16px; }
 .ins-table td small { display:block; white-space:nowrap; }.ins-table td { white-space:nowrap; line-height:1.5; }

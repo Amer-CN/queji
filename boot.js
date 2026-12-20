@@ -26,18 +26,18 @@ function showFailure(error){
     try{exists=window.localStorage.getItem(key)!==null}catch{}
     if(!exists)continue;
     const button=document.createElement('button');button.type='button';button.textContent=`导出原始（未校验）· ${label}`;
-    button.addEventListener('click',()=>{
-      const result=rawBytesDownload(key,label);
-      if(!result.ok)message.textContent=result.error;
-    });
+    button.addEventListener('click',()=>{const result=rawBytesDownload(key,label);if(!result.ok)message.textContent=result.error});
     actions.append(button);
   }
   area.append(heading,intro,message,actions);main.replaceChildren(area);
 }
 try{
   if(runtimeConfig.mode==='account'){
+    const {createAuthClient}=await import('./auth-client.js');
+    const auth=createAuthClient(runtimeConfig,{deferSdkInitialization:true}),cachedSession=auth.getCachedSession();
+    const initialSession=cachedSession.data.localOnly?null:auth.getSession();initialSession?.catch?.(()=>{});
     const {startAccountApp}=await import('./account-app.js');
-    await startAccountApp(runtimeConfig);
+    await startAccountApp(runtimeConfig,{auth,cachedSession,initialSession});
   }else{
     const {coreInfo}=await import('./core.js');
     const core=coreInfo();

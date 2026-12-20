@@ -41,7 +41,7 @@ export function openEditor({ book, record = null, date, companions = [], seats: 
     <header class="qe-head"><h2 id="${key}-heading" tabindex="-1" autofocus></h2>
       <button type="button" class="qe-close" aria-label="关闭" title="关闭"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg></button></header>
     <div class="qe-body">
-      <div class="qe-when"><div class="qe-datebox"><label class="qe-field">打牌日期<input type="date" name="date" required></label><div class="qe-shortdates" role="group" aria-label="快捷日期"><button type="button" data-offset="0">今天</button><button type="button" data-offset="-1">昨天</button></div></div>
+      <div class="qe-when"><label class="qe-field">打牌日期<input type="date" name="date" required></label>
         <fieldset><legend>时段</legend><div class="qe-choices">${choices('period', periods)}</div></fieldset></div>
       <fieldset><legend>本场结果</legend><div class="qe-choices qe-results">${choices('result', results)}</div>
         <label class="qe-field qe-amount" hidden>我赢了（元）<input name="amount" type="text" inputmode="decimal" placeholder="0.00" maxlength="32"></label></fieldset>
@@ -52,7 +52,7 @@ export function openEditor({ book, record = null, date, companions = [], seats: 
         ${[0,1,2].map(i => `<input type="hidden" name="unseated-${i}"><input type="hidden" name="unseated-${i}-id">`).join('')}</fieldset>
       <label class="qe-field">备注 <textarea name="note" rows="2" maxlength="240" placeholder="可不填"></textarea></label>
     </div>
-    <footer class="qe-foot"><p class="qe-error" id="${key}-error" role="alert"></p><div class="qe-actions"><button class="qe-delete" type="button">删除本场</button><button class="qe-save" type="submit"></button></div></footer>
+     <footer class="qe-foot"><p class="qe-error" id="${key}-error" role="alert" tabindex="-1"></p><div class="qe-actions"><button class="qe-delete" type="button">删除本场</button><button class="qe-save" type="submit"></button></div></footer>
   </form>`;
   const form = dlg.querySelector('form'), els = form.elements;
   const heading = dlg.querySelector('h2'), save = dlg.querySelector('.qe-save'), del = dlg.querySelector('.qe-delete');
@@ -88,7 +88,6 @@ export function openEditor({ book, record = null, date, companions = [], seats: 
     else {els.namedItem(picked.seat).value = picked.name ?? '';els.namedItem(`${picked.seat}-id`).value=picked.personId||'';}
     clearError(); reflect();
   });
-  for(const button of form.querySelectorAll('[data-offset]'))button.onclick=()=>{const now=new Date();now.setDate(now.getDate()+Number(button.dataset.offset));els.date.value=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;clearError();};
   const snapshot = () => ({ ...initial, ...Object.fromEntries(new FormData(form)),seatIds:Object.fromEntries(['up','opposite','down'].map(k=>[k,els.namedItem(`${k}-id`).value])),
     unseated: [0,1,2].map(i => els.namedItem(`unseated-${i}`).value),unseatedIds:[0,1,2].map(i=>els.namedItem(`unseated-${i}-id`).value) });
   reflect();
@@ -131,8 +130,9 @@ export function openEditor({ book, record = null, date, companions = [], seats: 
     if (control instanceof HTMLElement) {
       const details = control.closest('details');
       if (details) details.open = true;
-      control.setAttribute('aria-invalid', 'true'); control.setAttribute('aria-describedby', errorBox.id); control.focus();
+      control.setAttribute('aria-invalid', 'true'); control.setAttribute('aria-describedby', errorBox.id);
     }
+    errorBox.focus({preventScroll:true});
   }
   function requestClose() {
     if (JSON.stringify(snapshot()) === baseline || window.confirm('放弃未保存的内容？')) dlg.close();

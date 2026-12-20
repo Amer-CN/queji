@@ -24,7 +24,10 @@ const messages={
 function failure(code,data={session:null,user:null,verified:false,offline:false}){return {data,error:{code,message:messages[code]||messages.service_unavailable}}}
 function success(data={}){return {data,error:null}}
 function networkError(error){return error?.name==='AuthRetryableFetchError'||error instanceof TypeError||error?.status===0||error?.status===503&&error?.code==='request_timeout'}
+function retryableAuthError(error){const status=Number(error?.status);return networkError(error)||status===408||status===425||status===429||status>=500}
 function normalized(error,operation){
+  const status=Number(error?.status),code=String(error?.code||'').toLowerCase();
+  if(operation==='session'&&([401,403].includes(status)||error?.name==='AuthSessionMissingError'||code==='session_not_found'||['invalid_grant','refresh_token_not_found','refresh_token_already_used','session_expired'].includes(code)))return failure('session_invalid');
   if(networkError(error))return failure('network');
   if(error?.status===429||/rate_limit|over_.*limit/.test(error?.code||''))return failure('rate_limit');
   if(error?.code==='captcha_failed')return failure('captcha_required');
@@ -74,12 +77,57 @@ function ownerChangedError(){const error=new Error(messages.owner_changed);error
 function isOwnerChangedError(error){return error?.code==='owner_changed'||error?.name==='OwnerChangedError'}
 function snapshotIdentity(session){return {access_token:session?.access_token,refresh_token:session?.refresh_token,user:{id:session?.user?.id}}}
 function parsedSession(raw){try{return raw?JSON.parse(raw):null}catch{return null}}
+function persistedSessionFor(config){try{const raw=globalThis.localStorage?.getItem(`queji-auth:${new URL(config.supabaseUrl).host}`);return raw?JSON.parse(raw):null}catch{return null}}
+function localOnlyKeyFor(config,userId){return `queji-account-local-only:${JSON.stringify([new URL(config.supabaseUrl).origin,userId])}`}
+function cachedSessionFor(config){
+  const cached=persistedSessionFor(config);
+  if(!cached?.user?.id||typeof cached.access_token!=='string'||!cached.access_token||typeof cached.refresh_token!=='string'||!cached.refresh_token||!confirmed(cached.user))return success({session:null,user:null,verified:false,offline:false,localOnly:false});
+  let localOnly=false;try{localOnly=globalThis.localStorage?.getItem(localOnlyKeyFor(config,cached.user.id))==='1'}catch{}
+  return success({session:cached,user:cached.user,verified:false,offline:true,localOnly});
+}
+function setLocalOnlyFor(config,userId,enabled,{requireCurrentOwner=false}={}){
+  if(typeof userId!=='string'||!userId||typeof enabled!=='boolean')return false;
+  try{
+    const storage=globalThis.localStorage;if(!storage?.setItem||!storage?.removeItem)return false;
+    if(requireCurrentOwner){const current=persistedSessionFor(config);if(current?.user?.id!==userId||!confirmed(current.user))return false}
+    if(enabled){const cached=persistedSessionFor(config);if(cached?.user?.id!==userId||!confirmed(cached.user))return false;storage.setItem(localOnlyKeyFor(config,userId),'1')}
+    else storage.removeItem(localOnlyKeyFor(config,userId));
+    return true;
+  }catch{return false}
+}
+function createDeferredAuthClient(config,options){
+  let adapter=null;const subscriptions=new Set(),{client,createClient,beforeStorageMutation}=options;
+  const getAdapter=()=>{
+    if(adapter)return adapter;
+    adapter=createAuthClient(config,{client,createClient,beforeStorageMutation});
+    for(const subscription of subscriptions)subscription.unsubscribe=adapter.onAuthStateChange(subscription.callback);
+    return adapter;
+  };
+  const facade={
+    get client(){return adapter?.client??null},
+    get projectRef(){return new URL(config.supabaseUrl).origin},
+    getCachedSession:()=>cachedSessionFor(config),
+     setLocalOnly:(userId,enabled,options)=>setLocalOnlyFor(config,userId,enabled,options),
+    onAuthStateChange(callback){
+      const subscription={callback,unsubscribe:null};subscriptions.add(subscription);
+      if(adapter)subscription.unsubscribe=adapter.onAuthStateChange(callback);
+      return ()=>{subscriptions.delete(subscription);subscription.unsubscribe?.()};
+    }
+  };
+  return new Proxy(facade,{get(target,property,receiver){
+    if(property==='then')return undefined;
+    if(Reflect.has(target,property))return Reflect.get(target,property,receiver);
+    const current=getAdapter(),value=current[property];return typeof value==='function'?value.bind(current):value;
+  }});
+}
 
 /** Supabase-shaped results, with server-confirmed identity flags for the account gate.
  * Offline cached sessions are never permission to open a new remote/local account.
  * Task6 must check an already-existing account copy before allowing offline work.
  */
-export function createAuthClient(config,{client,createClient=sdkCreateClient,beforeStorageMutation}={}){
+export function createAuthClient(config,options={}){
+  if(options.deferSdkInitialization===true)return createDeferredAuthClient(config,options);
+  const {client,createClient=sdkCreateClient,beforeStorageMutation}=options;
   const project=new URL(config.supabaseUrl).host;
   const storageKey=`queji-auth:${project}`;
   let ownerFence=null,localStorageRef,indexedDBRef;
@@ -141,7 +189,7 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
     try{
       const result=await getUserRequest(session,auth);
       if(result.error){
-        if(allowOffline&&networkError(result.error)&&confirmed(session.user)&&offlineGuard(session))return success({session,user:session.user,verified:false,offline:true});
+        if(allowOffline&&retryableAuthError(result.error)&&confirmed(session.user)&&offlineGuard(session))return success({session,user:session.user,verified:false,offline:true});
         return normalized(result.error,'session');
       }
       const user=result.data?.user;
@@ -149,7 +197,7 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
       if(user.id!==session.user.id)return failure('session_invalid');
       return success({session:{...session,user},user,verified:true,offline:false});
     }catch(error){
-      if(allowOffline&&networkError(error)&&confirmed(session.user)&&offlineGuard(session))return success({session,user:session.user,verified:false,offline:true});
+      if(allowOffline&&retryableAuthError(error)&&confirmed(session.user)&&offlineGuard(session))return success({session,user:session.user,verified:false,offline:true});
       return normalized(error,'session');
     }
   }
@@ -171,6 +219,13 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
   function persistedSession(){
     try{const raw=globalThis.localStorage?.getItem(storageKey);return raw?JSON.parse(raw):null}catch{return null}
   }
+  const localOnlyKey=userId=>`queji-account-local-only:${JSON.stringify([new URL(config.supabaseUrl).origin,userId])}`;
+  function getCachedSession(){
+    return cachedSessionFor(config);
+  }
+  function setLocalOnly(userId,enabled){
+    return setLocalOnlyFor(config,userId,enabled);
+  }
   function sameStoredIdentity(original,current){
     return Boolean(current&&current.user?.id===original.user?.id&&current.refresh_token===original.refresh_token&&current.access_token===original.access_token);
   }
@@ -187,10 +242,10 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
         if(!sameStoredIdentity(snapshot,cached)||!sameStoredIdentity(snapshot,persistedSession()))return {denied:true};
         return {result:success({session:{...cached,user},user,verified:true,offline:false}),denied:false};
       }
-      networkFailure=networkError(result.error);
+      networkFailure=retryableAuthError(result.error);
       if(!networkFailure)return {denied:true};
     }catch(error){
-      networkFailure=networkError(error);
+      networkFailure=retryableAuthError(error);
       if(!networkFailure)return {denied:true};
     }
     const current=persistedSession();
@@ -199,14 +254,24 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
   }
   async function getSession(){
     const initial=persistedSession();let probe={denied:false};
+    const storageFailure=current=>{
+      if(!initial?.user?.id)return null;
+      if(!current)return failure('session_invalid');
+      if(current.user?.id!==initial.user.id)return failure('owner_changed');
+      if(!sameStoredIdentity(initial,current))return failure('service_unavailable');
+      return null;
+    };
     try{
       probe=await expiredSessionOffline(initial);
       if(probe.result)return probe.result;
-      if(probe.denied)return failure('session_invalid');
+      // A rejected expired access token is not proof that its refresh token is
+      // revoked. Let the persistent SDK attempt refresh, but keep `denied`
+      // sticky so a later network failure cannot fall back to the stale cache.
       const result=await sdk.auth.getSession();
       if(result.error){
         const current=persistedSession();
-        if(!probe.denied&&networkError(result.error)&&initial&&sameStoredIdentity(initial,current)&&confirmed(current?.user))return success({session:current,user:current.user,verified:false,offline:true});
+        const stateFailure=storageFailure(current);if(stateFailure)return stateFailure;
+        if(!probe.denied&&retryableAuthError(result.error)&&initial&&sameStoredIdentity(initial,current)&&confirmed(current?.user))return success({session:current,user:current.user,verified:false,offline:true});
         return normalized(result.error,'session');
       }
       return verifyIsolated(result.data?.session,{allowOffline:true,offlineGuard:candidate=>{
@@ -215,7 +280,8 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
       }});
     }catch(error){
       const current=persistedSession();
-      if(!probe.denied&&networkError(error)&&initial&&sameStoredIdentity(initial,current)&&confirmed(current?.user))return success({session:current,user:current.user,verified:false,offline:true});
+      const stateFailure=storageFailure(current);if(stateFailure)return stateFailure;
+      if(!probe.denied&&retryableAuthError(error)&&initial&&sameStoredIdentity(initial,current)&&confirmed(current?.user))return success({session:current,user:current.user,verified:false,offline:true});
       return normalized(error,'session');
     }
   }
@@ -315,11 +381,13 @@ export function createAuthClient(config,{client,createClient=sdkCreateClient,bef
     get client(){return sdk},
     get projectRef(){return new URL(config.supabaseUrl).origin},
     getSession,
+    getCachedSession,
+   setLocalOnly:(userId,enabled,options)=>setLocalOnlyFor(config,userId,enabled,options),
     onAuthStateChange(callback){
       let alive=true,eventVersion=0;
       const result=sdk.auth.onAuthStateChange((event,session)=>{
         const version=++eventVersion;
-        if(!alive||suppressEvents||event==='PASSWORD_RECOVERY')return;
+         if(!alive||suppressEvents||event==='PASSWORD_RECOVERY'||event==='INITIAL_SESSION')return;
         // Never await Supabase auth methods inside its lock-held callback.
         queueMicrotask(async()=>{
           if(!alive||version!==eventVersion)return;
