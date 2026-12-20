@@ -45,6 +45,9 @@ export function friends(records,{friend=null,query='',seat='all',sort='count',li
     const known=knownPeople.has(friend)||records.some(r=>Object.values(r.seats).includes(friend)||r.unseated?.includes(friend));
     return `<div class="ins-root ins-friends">${known?friendDetail(records,friend,seat,limit,availableSeats):`<a href="#friends">返回牌友</a>${empty('search','没有找到这位牌友','请返回名册重新选择。')}`}</div>`;
   }
+  const activePeople=people.filter(person=>!person.archived);
+  if(records.length===0&&activePeople.length===0)
+    return `<div class="ins-root ins-friends"><section class="ins-directory ins-directory-empty" aria-label="牌友名册">${empty('users','还没有牌友','记一场时填上昵称，或点右上角「管理牌友」先添加。')}</section></div>`;
   const queryResult=invoke('query.friendDirectory',{records,seat,sort});
   const key=query.trim().toLocaleLowerCase();
   const sums=new Map(queryResult.entries.map(entry=>[entry.name,entry.stats]));

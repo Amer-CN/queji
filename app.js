@@ -31,7 +31,7 @@ let store,snap,problem='',offlineReady=false,timer,legacyDownloaded=false,picker
 async function load(){const token=++loadSequence;try{const next=await repository.load();if(!alive||token!==loadSequence)return;store=repository.storage;snap=next;problem=''}catch(e){if(alive&&token===loadSequence){snap=null;problem=e.message||'无法读取账本'}}}
 function announce(msg){if(!alive)return;toast.textContent=msg;toast.classList.add('visible');clearTimeout(timer);timer=setTimeout(()=>toast.classList.remove('visible'),3300)}
 function migration(){return snap.raw===null&&Boolean(snap.legacyRaw)&&snap.book.records.length>0}
-function heading(tab){return `<div class="page-head"><h1>${tabs[tab][0]}</h1>${tab==='friends'?'<button class="primary" data-action="directory">管理牌友</button>':`<button class="primary" data-action="new">${icon('plus',16)}记一场</button>`}</div>`}
+function heading(tab){const mobileAction=tab==='history'||tab==='report'?' page-head-cta':'';return `<div class="page-head"><h1>${tabs[tab][0]}</h1>${tab==='friends'?'<button class="primary" data-action="directory">管理牌友</button>':`<button class="primary${mobileAction}" data-action="new">${icon('plus',16)}记一场</button>`}</div>`}
 function render(){
   if(!alive)return;
   state.today=today();const tab=route();document.title=tabs[tab][0]+' · 雀迹';
