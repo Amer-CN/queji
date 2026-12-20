@@ -66,7 +66,7 @@ export function openEditor({ book, record = null, date, companions = [], seats: 
   const unseatedIds = () => [0,1,2].map(i => els.namedItem(`unseated-${i}-id`).value.trim()).filter(Boolean);
   function setUnseated(names,ids=[]) { [0,1,2].forEach(i => { els.namedItem(`unseated-${i}`).value = names[i] ?? '';els.namedItem(`unseated-${i}-id`).value=ids[i]??''; }); }
   const reuse = form.querySelector('.qe-reuse');
-  let copied = false;
+  let copied = false,completed=false;
   if (!record && recent?.names?.length === 3) {
     reuse.querySelector('small').textContent = `${recent.date} · ${recent.names.join('、')}`;
     reuse.querySelector('button').onclick = () => {
@@ -96,6 +96,7 @@ export function openEditor({ book, record = null, date, companions = [], seats: 
     const result = els.result.value;
     dlg.querySelector('.qe-amount').hidden = result !== 'win' && result !== 'loss';
     save.textContent = !record ? '保存本场' : record.net === null && result !== 'pending' ? '保存结算' : '保存修改';
+    if(!completed)save.removeAttribute('aria-busy');
     const amountLabel = dlg.querySelector('.qe-amount');
     if (amountLabel.firstChild) amountLabel.firstChild.textContent = result === 'loss' ? '我输了（元）' : '我赢了（元）';
     const loose = unseatedNames();
@@ -147,10 +148,9 @@ export function openEditor({ book, record = null, date, companions = [], seats: 
   form.addEventListener('input', clearError);
   form.addEventListener('input', reflect);
   form.addEventListener('change', reflect);
-  let completed=false;
   async function submitValue(value,matchId=null){
     if(completed)return; completed=true;
-    try{await onSave(value,matchId,{seatIds:Object.fromEntries(['up','opposite','down'].map(k=>[k,els.namedItem(`${k}-id`).value.trim()])),unseatedIds:[0,1,2].map(i=>els.namedItem(`unseated-${i}-id`).value.trim())});dlg.close()}catch(err){completed=false;report(err,'未保存：')}
+    try{save.disabled=true;save.setAttribute('aria-busy','true');save.textContent='保存中…';await onSave(value,matchId,{seatIds:Object.fromEntries(['up','opposite','down'].map(k=>[k,els.namedItem(`${k}-id`).value.trim()])),unseatedIds:[0,1,2].map(i=>els.namedItem(`unseated-${i}-id`).value.trim())});dlg.close()}catch(err){completed=false;save.disabled=false;save.removeAttribute('aria-busy');reflect();report(err,'未保存：')}
   }
   function chooseOriginal(next,matches){
     const choice=document.createElement('section');choice.className='qe-matching';

@@ -90,3 +90,9 @@
  .qe-head,.qe-body,.qe-foot { padding-inline:clamp(14px,6vw,24px); }
 }
 @media(max-width:355px){.qe-when .qe-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.qe-when .qe-choice span{font-size:13px}}
+@media(prefers-color-scheme:dark){
+  .qe-dialog{color-scheme:dark}
+  .qe-field input,.qe-field textarea,.qe-dialog .qe-field :is(input,textarea),.seat-picker input[name=name]{background:var(--bg);border-color:var(--line);color:var(--ink)}
+  .qe-choice span,.qe-dialog .qe-seat-btn,.qe-dialog .qe-unseated-view{background:var(--paper);border-color:var(--line);color:var(--ink)}
+  .qe-dialog .qe-reuse{background:var(--bg);color:var(--muted)}
+}

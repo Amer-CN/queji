@@ -43,3 +43,12 @@
  .backup-dialog:not(.account-dialog) { width:100%; margin:auto auto 0; padding-bottom:env(safe-area-inset-bottom,0px); border-radius:20px 20px 0 0; }
  .backup-dialog .backup-close { flex:none; }
 }
+@media(prefers-color-scheme:dark){
+  .backup-dialog button{background:var(--paper);border-color:var(--line);color:var(--ink)}
+  .backup-dialog h4{color:#b8e0bd}
+  .backup-dialog p{color:var(--muted)}
+  .backup-dialog section{border-color:var(--line)}
+  .backup-dialog .backup-preview{background:var(--pale)}
+  .backup-dialog .backup-alert{background:#4a2b2a;color:#ffb4aa}
+  .backup-dialog .restore-archive{border-color:var(--line)}
+}

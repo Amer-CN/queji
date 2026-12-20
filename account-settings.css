@@ -46,3 +46,9 @@
   .account-dialog .backup-actions>* { flex:1 1 auto; }
   .account-dialog .account-conflict { padding:9px; }
 }
+@media(prefers-color-scheme:dark){
+  .account-dialog input:not([type=radio]){border-color:var(--line)}
+  .account-dialog .account-warning{background:#4b3a22;color:#f3d899}
+  .account-dialog .account-logout-choice{background:#3e3424;border-color:#7d693f}
+  .account-dialog [role=alert]:not([hidden]){background:#4a2b2a;color:#ffb4aa}
+}
