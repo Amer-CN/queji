@@ -44,7 +44,7 @@ function render(){
     main.innerHTML=tableDashboard(rs,{...state,tableTrio:seats,tableCompanions:companions,month:state.today.slice(0,7)},book.people);
   }
   if(tab==='history')main.innerHTML=heading(tab)+journal(rs,state);
-   if(tab==='friends')main.innerHTML=state.directory?directoryPage(state.directoryBase?.book||book,{query:state.query,drafts:state.directoryDrafts,openIds:state.directoryOpenIds,error:state.directoryError,saving:state.directorySaving,conflict:state.directoryConflict}):heading(tab)+friends(rs,{...state,people:book.people});
+    if(tab==='friends')main.innerHTML=state.directory?directoryPage(state.directoryBase?.book||book,{query:state.query,drafts:state.directoryDrafts,openIds:state.directoryOpenIds,error:state.directoryError,saving:state.directorySaving,conflict:state.directoryConflict,accountMode:Boolean(account)}):heading(tab)+friends(rs,{...state,people:book.people});
   if(tab==='report')main.innerHTML=heading(tab)+report(rs,{...state,people:book.people});
   if(snap.legacyChanges.length)main.insertAdjacentHTML('afterbegin','<aside class="legacy-conflict"><b>首版页面另有更改</b><button data-action="backup">查看差异与备份</button></aside>');
 }
