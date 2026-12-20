@@ -71,6 +71,15 @@
 .ins-root .ins-table th,.ins-root .ins-table td{padding:10px 5px;font-size:13px}
 .ins-root .ins-table{min-width:480px}
 .ins-root .ins-table th:first-child{padding-left:0;width:auto}.ins-root .ins-table td:last-child{padding-right:0}
+@media(max-width:510px){
+ .ins-table-scroll{overflow-x:visible;overscroll-behavior-x:auto}
+ .ins-root .ins-table{width:100%;min-width:0;table-layout:fixed}
+ .ins-root .ins-table th,.ins-root .ins-table td{padding:8px 3px;white-space:normal;overflow-wrap:anywhere;font-size:clamp(.75rem,3.6vw,.875rem);line-height:1.4}
+ .ins-root .ins-table th:first-child{width:25%;padding-left:0}
+ .ins-root .ins-table td:last-child{padding-right:0}
+ .ins-root .ins-table .ins-num{white-space:normal;overflow-wrap:anywhere;font-size:inherit}
+ .ins-table thead th{vertical-align:bottom}
+}
 
 /* 同一口径的净额、场均和来源明细。极长金额单独占行。 */
 .ins-report>.ins-tools{border:0;padding:0 0 10px;gap:8px}
