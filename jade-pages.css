@@ -107,8 +107,8 @@
 .ins-report>.ins-note{margin-block:12px}
 .directory-hero{border-bottom:1px solid var(--line);padding-bottom:14px}.directory-hero h1{font:600 26px/1.5 var(--serif)}
 .directory-count{color:var(--muted);font-size:14px;margin-top:6px}
-.directory-management .directory-list{padding:0;list-style:none}.directory-root .directory-person form{padding-inline:0}
-.directory-management .directory-batch-bar{position:sticky;bottom:calc(53px + env(safe-area-inset-bottom,0px));z-index:3;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"status save" "error save";align-items:center;gap:4px 12px;margin-top:12px;padding:10px 0 12px;border-top:1px solid var(--line);background:var(--bg)}
+.directory-management .directory-list{padding:0;list-style:none}.directory-root .directory-person-edit{padding-inline:0}
+.directory-management .directory-batch-bar{position:sticky;bottom:calc(max(72px,3.25rem) + env(safe-area-inset-bottom,0px));z-index:3;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"status save" "error save";align-items:center;gap:4px 12px;margin-top:12px;padding:10px 0 12px;border-top:1px solid var(--line);background:var(--bg)}
 .directory-batch-status{grid-area:status;min-width:0;color:var(--muted);font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
 .directory-batch-error{grid-area:error;margin:0;color:var(--red);font-size:13px;line-height:1.4;overflow-wrap:anywhere}.directory-batch-error:empty{display:none}
 .directory-management .directory-batch-save{grid-area:save;min-width:124px;min-height:48px;padding:8px 13px;border:0;border-radius:10px;background:var(--pine);color:#fff;font-size:14px;font-weight:700;text-align:center}

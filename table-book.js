@@ -29,6 +29,7 @@ export function addPerson(book,name,gender=''){return invoke('v2.addPerson',{boo
 export function changePerson(book,id,changes={}){
   return invoke('v2.changePerson',{book,id,...(changes.name!==undefined?{name:changes.name}:{}),...(changes.archived!==undefined?{archived:Boolean(changes.archived)}:{}),...(changes.gender!==undefined?{gender:changes.gender||null}:{})});
 }
+export const removePerson=(book,id)=>invoke('v2.removePerson',{book,id});
 export function changePeople(book,changes){
   if(!Array.isArray(changes))fail('牌友修改列表无效');
   const byId=new Map();

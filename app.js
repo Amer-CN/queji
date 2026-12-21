@@ -291,6 +291,17 @@ function lookupFriend(){const [page,name]=location.hash.slice(1).split('/');if(p
     }
     if(a==='directory-query-clear'){state.query='';render();return}
     if(a==='directory-open'){if(route()==='friends'){openDirectoryPage();render()}else{state.directoryBase=snap;state.directoryDrafts=Object.create(null);state.directoryOpenIds.clear();state.directoryConflict=false;state.openDirectory=true;navigate('friends')}return}
+    if(a==='delete-person'){
+      if(state.directoryConflict){announce('牌友名单已在其他页面更新，请返回后重新打开管理牌友');return}
+      const discardDraft=directoryChanges().some(change=>change.id===id);
+      if(discardDraft&&!window.confirm('这位牌友有未保存修改。删除会放弃此修改，继续吗？'))return;
+      if(!window.confirm('删除后无法恢复这位牌友。只有没有历史牌局或常用桌引用的人才能删除，确定继续吗？'))return;
+      const base=state.directoryBase||snap;
+      state.directorySaving=true;render();
+      try{await write(table.removePerson(base.book,id),'已删除牌友',base,saved=>{delete state.directoryDrafts[id];state.directoryBase=saved;state.directoryError='';state.directoryConflict=false;state.directorySaving=false})}
+      catch(err){state.directorySaving=false;if(isDirectoryConflict(err))state.directoryConflict=true;state.directoryError=state.directoryConflict?directoryConflictMessage:directoryErrorMessage(err);render()}
+      return;
+    }
     if(a==='archive-person'||a==='unarchive-person'){
       if(state.directoryConflict){announce('牌友名单已在其他页面更新，请返回后重新打开管理牌友');return}
       const discardDraft=a==='archive-person'&&directoryChanges().some(change=>change.id===id);
@@ -299,7 +310,7 @@ function lookupFriend(){const [page,name]=location.hash.slice(1).split('/');if(p
         state.directoryError='';
       }
       const base=state.directoryBase||snap;
-      await write(table.changePerson(base.book,id,{archived:a==='archive-person'}),a==='archive-person'?'已归档，历史不变':'已恢复牌友',base,saved=>{if(discardDraft)delete state.directoryDrafts[id];state.directoryBase=saved;state.directoryConflict=false});return;
+      await write(table.changePerson(base.book,id,{archived:a==='archive-person'}),a==='archive-person'?'已归档，历史不变':'已恢复牌友',base,saved=>{if(discardDraft)delete state.directoryDrafts[id];state.directoryBase=saved;state.directoryError='';state.directoryConflict=false});return;
     }
     if(a==='remove-preset'){await write(table.removePreset(snap.book,id),'已移除常用桌，历史不变');return}
     if(a==='home-pending'){Object.assign(state,{allPending:true,limit:30,date:null,filter:'all',journalView:'list'});navigate('history');return}
