@@ -27,7 +27,7 @@ export const legacyChanges=snap=>invoke('v2.legacyChanges',{base:snap.book.legac
 
 export function addPerson(book,name,gender=''){return invoke('v2.addPerson',{book,id:randomId('p'),name,...(gender?{gender}:{})});}
 export function changePerson(book,id,changes={}){
-  return invoke('v2.changePerson',{book,id,...(changes.name!==undefined?{name:changes.name}:{}),...(changes.archived!==undefined?{archived:Boolean(changes.archived)}:{}),...(changes.gender!==undefined?{gender:changes.gender||null}:{})});
+  return invoke('v2.changePerson',{book,id,...(changes.name!==undefined?{name:changes.name}:{}),...(changes.gender!==undefined?{gender:changes.gender||null}:{})});
 }
 export const removePerson=(book,id)=>invoke('v2.removePerson',{book,id});
 export function changePeople(book,changes){

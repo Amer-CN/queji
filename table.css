@@ -128,7 +128,6 @@ body:has(dialog[open]) #toast { display:none; }
 .directory-list { list-style:none; margin:0; padding:0; border-top:1px solid var(--line); }
 .directory-person,.directory-preset { padding-block:8px; border-bottom:1px solid var(--line); }
 .directory-preset { display:flex; align-items:center; justify-content:space-between; }
-.directory-archive summary { min-height:44px; color:var(--muted); cursor:pointer; }
 .migration-page h1 { font:600 24px/1.4 var(--serif); }.migration-page p,.legacy-conflict p { margin:10px 0; }
 .migration-actions { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
 .migration-actions button:not(.primary),.legacy-conflict button { padding:8px 12px; min-height:44px; background:var(--paper); border:1px solid var(--line); border-radius:6px; color:var(--pine); }

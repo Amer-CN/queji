@@ -31,7 +31,7 @@ export async function resolveConflictReview(snapshot,choices,repository){
 }
 function description(kind,row,payload){
  if(row===null||row===undefined)return '此项已删除';
- if(kind==='people')return `牌友「${row.name}」${row.archived?' · 已归档':''}`;
+  if(kind==='people')return `牌友「${row.name}」`;
  const names=new Map((payload.people||[]).map(p=>[p.id,p.name]));
  if(kind==='presets')return `常用桌「${row.name}」 · ${(row.people||[]).map(id=>names.get(id)||'未命名牌友').join('、')||'未选牌友'}`;
  if(kind==='records'){const players=[...Object.values(row.seats||{}),...(row.unseated||[])].filter(Boolean).map(id=>names.get(id)||'未命名牌友');return `${row.date} · ${row.net===null?'待结算':`净额 ${(row.net/100).toFixed(2)} 元`}${players.length?' · '+players.join('、'):''}${row.note?' · '+row.note:''}`}

@@ -61,15 +61,14 @@ export function tableDashboard(records,state,people=[]){
 }
 
 function pickerForm(people,{seat,current='',currentId='',selected=[],selectedIds=[]}){
- const active=people.filter(person=>!person.archived),byName=new Map(active.map(person=>[person.name,person])),byId=new Map(people.map(person=>[person.id,person]));
- const selectedArchived=new Map(selectedIds.map((id,index)=>[selected[index],byId.get(id)]).filter(([name,person])=>name&&person?.archived&&person.name===name));
- const staleNames=new Set(selectedIds.flatMap((id,index)=>{const oldName=selected[index],person=byId.get(id);return oldName&&!byName.has(oldName)&&person&&!person.archived&&person.name!==oldName?[oldName]:[]}));
- const names=[...new Set([...selected.filter(name=>!selectedArchived.has(name)),...byName.keys(),...selectedArchived.keys()])];
- const currentPerson=byId.get(currentId)||byName.get(current)||selectedArchived.get(current),gender=currentPerson?.gender||'';
+  const byName=new Map(people.map(person=>[person.name,person])),byId=new Map(people.map(person=>[person.id,person]));
+  const staleNames=new Set(selectedIds.flatMap((id,index)=>{const oldName=selected[index],person=byId.get(id);return oldName&&!byName.has(oldName)&&person&&person.name!==oldName?[oldName]:[]}));
+  const names=[...new Set([...selected,...byName.keys()])];
+  const currentPerson=byId.get(currentId)||byName.get(current),gender=currentPerson?.gender||'';
  const choice=(value,label)=>`<label class="qe-choice"><input type="radio" name="gender" value="${value}" ${gender===value?'checked':''}><span>${label}</span></label>`;
  const options=names.map(name=>{
-   const person=byName.get(name)||selectedArchived.get(name),g=person?.gender,id=person?.id,pressed=seat?(id?id===currentId:name===current):selectedIds.length?(id?selectedIds.includes(id):false):selected.includes(name),archived=Boolean(person?.archived);
-   return `<button type="button" data-action="${seat?'select-seat':'toggle-unseated'}" ${seat?`data-seat="${seat}"`:''} data-person="${esc(name)}" ${id?`data-person-id="${esc(id)}"`:''} aria-pressed="${pressed}" ${staleNames.has(name)?'disabled title="牌友已改名，请重新打开编辑"':''}><span>${esc(name)}</span>${g?`<small>${g==='male'?'男':'女'}</small>`:''}${archived?'<small>已归档</small>':''}</button>`;
+    const person=byName.get(name),g=person?.gender,id=person?.id,pressed=seat?(id?id===currentId:name===current):selectedIds.length?(id?selectedIds.includes(id):false):selected.includes(name);
+    return `<button type="button" data-action="${seat?'select-seat':'toggle-unseated'}" ${seat?`data-seat="${seat}"`:''} data-person="${esc(name)}" ${id?`data-person-id="${esc(id)}"`:''} aria-pressed="${pressed}" ${staleNames.has(name)?'disabled title="牌友已改名，请重新打开编辑"':''}><span>${esc(name)}</span>${g?`<small>${g==='male'?'男':'女'}</small>`:''}</button>`;
  }).join('');
  const nameRow=`<div class="picker-name-row"><label class="qe-field">${names.length?'或者新建':'名字'}<input name="name" maxlength="30" autocomplete="off" placeholder="输入名字" value="${esc(current)}"></label>${names.length?'<button type="button" data-action="open-picker-list">选已有牌友</button>':''}</div>`;
  const genderChoices=`<div class="qe-choices seat-gender" role="group" aria-label="性别">${choice('male','男')}${choice('female','女')}${choice('','不记')}</div>`;

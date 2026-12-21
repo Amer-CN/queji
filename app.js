@@ -22,7 +22,7 @@ const state={today:today(),month:today().slice(0,7),date:null,filter:'all',limit
 const party={seats:{},companions:[]};
 function resetSeats(){party.seats={};party.companions=[]}
 function currentParty(){
-  const byId=new Map(snap.book.people.filter(p=>!p.archived).map(p=>[p.id,p.name]));
+   const byId=new Map(snap.book.people.map(p=>[p.id,p.name]));
   const seatIds=Object.fromEntries(Object.entries(party.seats).filter(([,id])=>byId.has(id)));
   const companionIds=party.companions.filter(id=>byId.has(id));
   const seats=Object.fromEntries(Object.entries(seatIds).map(([key,id])=>[key,byId.get(id)]));
@@ -118,7 +118,7 @@ async function edit(trigger,id=null){
   const preset=fromTable?currentParty():{};
   const rawRecord=id?base.book.records.find(item=>item.id===id):null;
   const trio=!record?lastTrio(view.records):null;
-  const activeIds=new Map(base.book.people.filter(p=>!p.archived).map(p=>[p.name,p.id]));
+   const activeIds=new Map(base.book.people.map(p=>[p.name,p.id]));
   const recent=trio?.names.every(n=>activeIds.has(n))?{...trio,ids:trio.names.map(n=>activeIds.get(n))}:null;
   openEditor({book:view,record,...preset,recent,checkPending:true,
     seatIds:rawRecord?.seats??preset.seatIds,companionIds:rawRecord?.unseated??preset.companionIds,
@@ -136,7 +136,7 @@ async function edit(trigger,id=null){
         for(const [name,personId] of selected){
           if(!name)continue;
           const person=people.get(personId);
-          if(!personId||!person||person.name!==name||(person.archived&&!base.book.people.some(p=>p.id===personId&&p.archived)))
+           if(!personId||!person||person.name!==name)
             throw new Error('牌友资料已在其他页面更改，当前输入保留，请重新打开后核对姓名。');
         }
       }
@@ -225,10 +225,9 @@ function showPicker(seat,trigger,complete,{current='',currentId='',knownSeats=[]
   picker=d;document.body.append(d);d.showModal();d.querySelector('#picker-title')?.focus({preventScroll:true});
 }
 function pickerError(dialog,message){clearTimeout(dialog.pickerErrorTimer);const boxes=dialog.querySelectorAll('[data-form-error]');if(boxes.length)for(const box of boxes)box.textContent=message||'';else if(message)announce(message);if(message)dialog.pickerErrorTimer=setTimeout(()=>{if(dialog.isConnected)for(const box of dialog.querySelectorAll('[data-form-error]'))box.textContent=''},2800)}
-function duplicatePersonMessage(name){const person=snap.book.people.find(item=>item.name===name);return person?.archived?'该牌友已存在（已归档），请到牌友管理中恢复后选择':'该牌友已存在，请从已有牌友中选择'}
-async function ensurePerson(name,gender=''){
-  const person=snap.book.people.find(p=>p.name===name);
-  if(person?.archived)throw new Error(duplicatePersonMessage(name));
+ function duplicatePersonMessage(){return '该牌友已存在，请从已有牌友中选择'}
+ async function ensurePerson(name,gender=''){
+   const person=snap.book.people.find(p=>p.name===name);
   if(!person){
     const next=table.addPerson(snap.book,name,gender);
     await write(next,'已添加牌友');return next.people.find(p=>p.name===name).id;
@@ -302,16 +301,6 @@ function lookupFriend(){const [page,name]=location.hash.slice(1).split('/');if(p
       try{await write(table.removePerson(base.book,id),'已删除牌友',base,saved=>{delete state.directoryDrafts[id];state.directoryBase=saved;state.directoryError='';state.directoryConflict=false;state.directorySaving=false})}
       catch(err){state.directorySaving=false;if(isDirectoryConflict(err))state.directoryConflict=true;state.directoryError=state.directoryConflict?directoryConflictMessage:directoryErrorMessage(err);render()}
       return;
-    }
-    if(a==='archive-person'||a==='unarchive-person'){
-      if(state.directoryConflict){announce('牌友名单已在其他页面更新，请返回后重新打开管理牌友');return}
-      const discardDraft=a==='archive-person'&&directoryChanges().some(change=>change.id===id);
-      if(discardDraft){
-        if(!window.confirm('这位牌友有未保存修改。归档会放弃此人的修改，继续吗？'))return;
-        state.directoryError='';
-      }
-      const base=state.directoryBase||snap;
-      await write(table.changePerson(base.book,id,{archived:a==='archive-person'}),a==='archive-person'?'已归档，历史不变':'已恢复牌友',base,saved=>{if(discardDraft)delete state.directoryDrafts[id];state.directoryBase=saved;state.directoryError='';state.directoryConflict=false});return;
     }
     if(a==='remove-preset'){await write(table.removePreset(snap.book,id),'已移除常用桌，历史不变');return}
     if(a==='home-pending'){Object.assign(state,{allPending:true,limit:30,date:null,filter:'all',journalView:'list'});navigate('history');return}
