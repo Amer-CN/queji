@@ -8,6 +8,8 @@ import {tableDashboard,seatChoices,unseatedChoices,lastTrio} from './table-view.
 import {directoryPage} from './directory.js';
 import {openTableBackup,downloadJSON} from './table-backup.js';
 
+export const isDirectoryConflict=error=>/账本已在其他页面更改|旧版账本.*更改|首版账本.*更改|并行更改|写入期间发生更改/.test(error?.message||'');
+
 export async function startApp({repository,account=null}={}){
 if(!repository){const {createLocalRepository}=await import('./local-repository.js');repository=createLocalRepository()}
 let alive=true,loadSequence=0;const controller=new AbortController();
@@ -60,7 +62,6 @@ function render(){
  }
  function directoryErrorMessage(error){const message=error?.message||'批量保存失败，请检查修改后重试。';return /昵称重复|已经有这个昵称/.test(message)?'牌友昵称不能重复，请调整后再保存。':message}
  const directoryConflictMessage='账本已在其他页面更新；当前草稿已保留。请返回牌友页后重新打开管理牌友。';
- const isDirectoryConflict=error=>/账本已在其他页面更改|首版账本.*更改|并行更改|写入期间发生更改/.test(error?.message||'');
  function confirmDirectoryLeave(){
    if(state.directorySaving)return false;
    if(directoryChanges().length&&!window.confirm('有未保存的牌友修改，确定放弃吗？'))return false;
