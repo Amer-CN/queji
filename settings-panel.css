@@ -29,6 +29,26 @@
 .settings-panel [data-update-section]>h3 { font:600 1.125rem/1.4 var(--serif); color:var(--ink); }
 .settings-panel [data-update-section] button { margin-top:6px; }
 .settings-panel :is(button,input):focus-visible { outline:3px solid var(--focus-color); outline-offset:2px; }
+.settings-panel .reminder-toggle { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:48px; font-weight:600; }
+.settings-panel.account-dialog .reminder-toggle input[type=checkbox] { flex:0 0 auto; width:24px; height:24px; min-height:24px; padding:0; accent-color:var(--pine); }
+.play-note-dialog,.play-reminder-dialog { background:var(--paper); color:var(--ink); overflow-wrap:anywhere; }
+.play-note-dialog textarea { display:block; width:100%; box-sizing:border-box; margin-top:8px; padding:12px; border:1px solid var(--line); border-radius:6px; color:var(--ink); background:var(--paper); font:inherit; resize:vertical; }
+.play-reminder-dialog .reminder-days { display:grid; gap:0; margin:16px 0; }
+.reminder-days>[data-reminder-day] { padding:14px 0; border-bottom:1px solid var(--line); }
+.reminder-days strong { display:block; margin-bottom:8px; }
+.reminder-days [data-reminder-day]>div { display:flex; gap:10px; flex-wrap:wrap; }
+.play-reminder-dialog button,.play-note-dialog button { min-height:44px; }
+.play-reminder-dialog.account-dialog button,.play-note-dialog.account-dialog button { color:var(--ink); }
+.play-note-dialog.account-dialog .backup-primary { color:#fff; background:var(--pine); border-color:var(--pine); }
+.cal-no-play { color:var(--muted); font-size:.75rem; }
+.cal-day.selected .cal-no-play { color:inherit; }
+.no-play-detail { margin:16px 0; padding:16px 0; border-block:1px solid var(--line); }
+.no-play-detail h3,.no-play-detail p { margin:0 0 10px; }
+.no-play-detail p { white-space:pre-wrap; overflow-wrap:anywhere; }
+.no-play-row { display:grid; grid-template-columns:1fr auto; gap:4px 12px; width:100%; min-height:64px; padding:14px 0; text-align:left; background:transparent; color:var(--ink); border:0; border-bottom:1px solid var(--line); }
+.no-play-row span { grid-column:1; color:var(--muted); white-space:pre-wrap; overflow-wrap:anywhere; }
+.no-play-row small { grid-column:2; grid-row:1 / 3; align-self:center; color:var(--muted); }
+@media(forced-colors:active){.no-play-row,.no-play-detail,.reminder-days>[data-reminder-day]{border-color:CanvasText}.cal-no-play{color:CanvasText}}
 @media(forced-colors:active){
  .settings-panel button.settings-row,.settings-panel button.settings-row:last-child { border-bottom:1px solid ButtonText; }
  .settings-panel section[data-settings-section] { border-color:CanvasText; }

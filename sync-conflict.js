@@ -31,6 +31,8 @@ export async function resolveConflictReview(snapshot,choices,repository){
 }
 function description(kind,row,payload){
  if(row===null||row===undefined)return '此项已删除';
+ if(kind==='noPlayDays')return row.date+' · 这天没打'+(row.reason?' · '+row.reason:'');
+ if(kind==='reminders')return row.enabled?'记账提醒已开启 · 从 '+row.since+' 开始':'记账提醒已关闭';
   if(kind==='people')return `牌友「${row.name}」`;
  const names=new Map((payload.people||[]).map(p=>[p.id,p.name]));
  if(kind==='presets')return `常用桌「${row.name}」 · ${(row.people||[]).map(id=>names.get(id)||'未命名牌友').join('、')||'未选牌友'}`;

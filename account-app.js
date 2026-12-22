@@ -46,7 +46,7 @@ export async function startAccountApp(config,dependencies={}){
     accountModulesFailed=false;
     const loading=(async()=>{
      const {coreInfo}=await import('./core.js'),core=coreInfo();
-     if(core.abi!==1||core.schema!==2)throw new Error('WASM 核心版本与当前账本格式不兼容。');
+     if(core.abi!==1||core.schema!==3)throw new Error('WASM 核心版本与当前账本格式不兼容。');
      const [store,repository,app,migration,merge]=await Promise.all([
       import('./account-store.js'),import('./account-repository.js'),import('./app.js'),
       import('./device-ledger-migration.js'),import('./sync-merge.js')
@@ -199,7 +199,7 @@ export async function startAccountApp(config,dependencies={}){
   async function settings(trigger){
    if(logoutUnresolved){showUnresolvedLogout();return}if(!active){showAuth();return}const a=active;if(a.starting){message('请先完成账号账本核对，再打开账号设置。');return}const ticket=generation,repository=a.repository,userId=a.userId,isCurrent=()=>!disposed&&active===a&&active.repository===repository&&active.userId===userId&&generation===ticket&&a.generation===ticket;const {openSettingsPanel}=await import('./settings-panel.js');if(!isCurrent())return;
    const onlineReady=!a.localOnly&&!a.identityPending;
-   openSettingsPanel({mode:'account',trigger,account:{auth,repository,session:a.session,expectedUserId:userId,isCurrent,localOnly:a.localOnly,identityPending:a.identityPending,onLocalOnlyChange:async enabled=>{
+   openSettingsPanel({mode:'account',trigger,account:{auth,repository,session:a.session,expectedUserId:userId,isCurrent,onReview:button=>a.app?.reviewMissingDays(button),localOnly:a.localOnly,identityPending:a.identityPending,onLocalOnlyChange:async enabled=>{
     if(!isCurrent())return false;
      if(enabled){if(auth.setLocalOnly?.(userId,true)!==true)return false;a.localOnly=true;a.identityPending=false;repository.engine.pause?.();status={status:'local_only'};updateAccountStatus(status);return true}
     let checked;try{checked=await auth.getSession()}catch{return false}if(!isCurrent())return false;

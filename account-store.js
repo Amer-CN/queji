@@ -376,7 +376,8 @@ export async function openAccountStore({indexedDB=globalThis.indexedDB,projectRe
       const tx=db.transaction(ARCHIVES,'readwrite');tx.objectStore(ARCHIVES).delete([projectRef,userId,operationId]);tx.oncomplete=()=>resolve();tx.onabort=()=>reject(new Error('无法删除所选恢复安全副本。'));
     }),
     prepareRestore:async args=>{
-      const payload=payloadFromBook(args.payload),providedRemote=args.remotePayload==null?null:payloadFromBook(args.remotePayload),before=await api.load();
+      const providedRemote=args.remotePayload==null?null:payloadFromBook(args.remotePayload),before=await api.load();
+      const payload=payloadFromBook({...args.payload,...(before.book.version===3||providedRemote?.version===3?{version:3}:{})});
       guard(before,args);
       const check=current=>{
         if(current.pendingOperation){

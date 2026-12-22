@@ -9,6 +9,8 @@ import {directoryPage} from './directory.js';
 import {openTableBackup,downloadJSON} from './table-backup.js';
 import {addUpdateGuard,trackWrite} from './app-update.js';
 import {openSettingsPanel} from './settings-panel.js';
+import {findUnreviewedPlayDays} from './missed-play-reminder.js';
+import {openNoPlayDay,openMissingPlayDays} from './play-reminder-ui.js';
 
 export const isDirectoryConflict=error=>/账本已在其他页面更改|旧版账本.*更改|首版账本.*更改|并行更改|写入期间发生更改/.test(error?.message||'');
 
@@ -32,6 +34,30 @@ function currentParty(){
 }
 const route=()=>{const tab=location.hash.slice(1).split('/')[0];return Object.hasOwn(tabs,tab)?tab:'table'};
 let store,snap,problem='',offlineReady=false,timer,legacyDownloaded=false,picker=null;
+let reminderTimer=null,remindedDay=null;
+const reminderSeenKey='queji-play-reminder-seen:'+JSON.stringify([repository.store?.projectRef||'local',repository.store?.userId||null]);
+function missingDays(){return snap?findUnreviewedPlayDays({today:today(),settings:snap.book.reminders,records:snap.book.records,noPlayDays:snap.book.noPlayDays||[]}):[]}
+function reviewMissingDays(trigger){if(!alive||!snap)return;return openMissingPlayDays({today:today(),getDays:missingDays,trigger,onMakeup:(date,button)=>edit(button,null,date),onNoPlay:editNoPlayDay})}
+function editNoPlayDay(date,trigger,afterSaved){
+ if(!alive||!snap||!validDate(date)||date>today())return;
+ const base=snap,day=base.book.noPlayDays?.find(item=>item.date===date);
+ const dlg=openNoPlayDay({date,day,trigger,
+  onSave:async reason=>{await write(table.markNoPlayDay(base.book,{date,reason}),'已保存这天没打的说明',base);afterSaved?.()},
+  onRemove:async()=>{await write(table.removeNoPlayDay(base.book,date),'已删除未打说明',base);afterSaved?.()}
+ });
+ dlg.addEventListener('close',()=>{
+  if(!alive||trigger?.isConnected)return;
+  const focus=document.querySelector('dialog.play-reminder-dialog[open] h2')||document.querySelector('[data-action="no-play-day"][data-date="'+date+'"]')||document.querySelector('[data-action="day"][data-date="'+date+'"]')||main;
+  focus?.focus({preventScroll:true});
+ },{once:true});return dlg;
+}
+function queueReminder(){
+ clearTimeout(reminderTimer);reminderTimer=setTimeout(()=>{
+  if(!alive||!snap||document.hidden||state.directory||snap.legacyChanges.length||migration()||document.querySelector('dialog[open]')||remindedDay===today())return;
+  try{if(localStorage.getItem(reminderSeenKey)===today())return}catch{}
+  try{if(!missingDays().length)return;reviewMissingDays(document.querySelector('.mobile-head [data-action="settings"]'));remindedDay=today();try{localStorage.setItem(reminderSeenKey,remindedDay)}catch{}}catch{announce('记账提醒暂时无法读取，可在设置中重试。')}
+ },0);
+}
 async function load(){const token=++loadSequence;try{store=repository.storage;const next=await repository.load();if(!alive||token!==loadSequence)return;snap=next;problem=''}catch(e){if(alive&&token===loadSequence){snap=null;problem=e.message||'无法读取账本'}}}
 function announce(msg){if(!alive)return;toast.textContent=msg;toast.classList.add('visible');clearTimeout(timer);timer=setTimeout(()=>toast.classList.remove('visible'),3300)}
 function migration(){return snap.raw===null&&Boolean(snap.legacyRaw)&&snap.book.records.length>0}
@@ -47,10 +73,11 @@ function render(){
     const {seats,companions}=currentParty();
     main.innerHTML=tableDashboard(rs,{...state,tableTrio:seats,tableCompanions:companions,month:state.today.slice(0,7)},book.people);
   }
-  if(tab==='history')main.innerHTML=heading(tab)+journal(rs,state);
+  if(tab==='history')main.innerHTML=heading(tab)+journal(rs,{...state,noPlayDays:book.noPlayDays||[]});
     if(tab==='friends')main.innerHTML=state.directory?directoryPage(state.directoryBase?.book||book,{query:state.query,drafts:state.directoryDrafts,openIds:state.directoryOpenIds,error:state.directoryError,saving:state.directorySaving,conflict:state.directoryConflict,accountMode:Boolean(account)}):heading(tab)+friends(rs,{...state,people:book.people});
   if(tab==='report')main.innerHTML=heading(tab)+report(rs,{...state,people:book.people});
   if(snap.legacyChanges.length)main.insertAdjacentHTML('afterbegin','<aside class="legacy-conflict"><b>首版页面另有更改</b><button data-action="backup">查看差异与备份</button></aside>');
+  queueReminder();
 }
  function accept(next,msg){if(!alive)return;if(state.directory&&state.directoryBase&&(state.directoryBase.raw!==next.raw||state.directoryBase.legacyRaw!==next.legacyRaw)){if(directoryChanges().length){state.directoryConflict=true;state.directoryError='账本已在其他页面更新；当前草稿已保留。请返回牌友页后重新打开管理牌友。'}else{state.directoryBase=next;state.directoryConflict=false}}snap=next;problem='';render();if(msg)announce(msg)}
  async function write(next,msg,base=snap,afterCommit=()=>{}){if(!alive)throw new Error('账本已关闭，请重新登录。');const saved=await trackWrite(repository.commit(base,next));if(!alive)throw new Error('账本已关闭。');afterCommit(saved);accept(saved,msg)}
@@ -114,7 +141,7 @@ function render(){
  });
  function backup(trigger){if(account){Promise.resolve(account.onBackup?.(trigger)||account.onSettings?.(trigger)).catch(error=>announce(error.message));return}if(!snap){rescue(trigger);return}openTableBackup({store,initial:snap,offlineReady,trigger,onUpdated:s=>accept(s,'已更新本机账本')})}
 function rescue(trigger){if(!store){announce('本机存储不可用，请先检查浏览器权限。');return}openTableBackup({store,initial:null,offlineReady,trigger,onUpdated:s=>accept(s,'已按确认恢复本机账本')})}
-async function edit(trigger,id=null){
+async function edit(trigger,id=null,dateOverride=null){
   if(!snap||snap.legacyChanges.length){backup(trigger);return}
   const base=snap,view=table.namedBook(base.book),record=id?view.records.find(r=>r.id===id):null;
   function unchangedGame(book,gameId){
@@ -124,7 +151,7 @@ async function edit(trigger,id=null){
       JSON.stringify(find(view.records))===JSON.stringify(find(table.namedBook(book).records));
   }
   if(id&&!record){await load();render();announce('原场已不存在');return}
-  const fromTable=!record&&route()==='table';
+  const fromTable=!record&&!dateOverride&&route()==='table';
   const preset=fromTable?currentParty():{};
   const rawRecord=id?base.book.records.find(item=>item.id===id):null;
   const trio=!record?lastTrio(view.records):null;
@@ -133,7 +160,7 @@ async function edit(trigger,id=null){
   openEditor({book:view,record,...preset,recent,checkPending:true,
     seatIds:rawRecord?.seats??preset.seatIds,companionIds:rawRecord?.unseated??preset.companionIds,
     genderOf:(_name,personId)=>snap.book.people.find(p=>p.id===personId)?.gender||'',
-    pickSeat:choose,trigger,date:!id&&route()==='history'&&state.date?state.date:today(),
+    pickSeat:choose,trigger,date:dateOverride||(!id&&route()==='history'&&state.date?state.date:today()),
     async onSave(r,match,{seatIds={},unseatedIds=[]}={}){
       const latest=await repository.refresh();if(!alive)throw new Error('账本已关闭。');
       const target=record?.id||match;
@@ -263,7 +290,8 @@ function lookupFriend(){const [page,name]=location.hash.slice(1).split('/');if(p
     const {action:a,id,seat,person}=el.dataset;
     try{
     if(state.directorySaving){announce('正在保存牌友修改，请稍候');return}
-    if(a==='account'){account?.onSettings?.(el);return}if(a==='settings'){if(!account)openSettingsPanel({mode:'local',trigger:el,local:{onBackup:backup}});return}if(a==='backup'||a==='rescue'){backup(el);return}if(!snap)return;
+    if(a==='account'){account?.onSettings?.(el);return}if(a==='settings'){if(!account)openSettingsPanel({mode:'local',trigger:el,local:{onBackup:backup,repository,isCurrent:()=>alive,onUpdated:next=>accept(next),onReview:reviewMissingDays}});return}if(a==='backup'||a==='rescue'){backup(el);return}if(!snap)return;
+    if(a==='no-play-day'){editNoPlayDay(el.dataset.date,el);return}
     if(a==='export-legacy'){if(snap.legacyRaw!==null){downloadJSON(snap.legacyRaw,'雀迹-首版原始备份.json');legacyDownloaded=true;render()}return}
     if(a==='migrate'){if(legacyDownloaded)await write(snap.book,'原账已保留');return}
     if(a==='new'){await edit(el);return}
@@ -350,11 +378,12 @@ function search(e){const field=e.target.dataset.field;if(!['friend-query','direc
    }
    previousHash=location.hash;if(state.openDirectory)state.directory=true;state.openDirectory=false;lookupFriend();render();window.scrollTo(0,0);main.focus({preventScroll:true});
  });
-async function reload(){const before=snap?.raw,old=snap?.legacyRaw,day=state.today;await load();if(before!==snap?.raw||old!==snap?.legacyRaw||day!==today()||problem)render()}
+async function reload(){const before=snap?.raw,old=snap?.legacyRaw,day=state.today;await load();if(before!==snap?.raw||old!==snap?.legacyRaw||day!==today()||problem)render();else queueReminder()}
+document.addEventListener('close',queueReminder,{signal:controller.signal,capture:true});
 listen(window,'storage',e=>{if([STORAGE_KEY,table.TABLE_STORAGE_KEY,null].includes(e.key))reload()});listen(document,'visibilitychange',()=>{if(!document.hidden)reload()});
 await load();if(!alive)return;lookupFriend();render();
 const unsubscribe=repository.subscribe?.(next=>accept(next));
 if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.ready.then(()=>{offlineReady=true}).catch(()=>{});
 
-return {reload,dispose({disposeRepository=true}={}){if(!alive)return;alive=false;loadSequence++;controller.abort();unsubscribe?.();clearTimeout(timer);picker?.remove();for(const dialog of document.querySelectorAll('dialog')){dialog.remove()}if(disposeRepository)void repository.dispose?.()}};
+return {reload,reviewMissingDays,dispose({disposeRepository=true}={}){if(!alive)return;alive=false;loadSequence++;controller.abort();unsubscribe?.();clearTimeout(timer);clearTimeout(reminderTimer);picker?.remove();for(const dialog of document.querySelectorAll('dialog')){dialog.remove()}if(disposeRepository)void repository.dispose?.()}};
 }

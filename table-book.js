@@ -62,6 +62,9 @@ export const exportBook=book=>invoke('v2.exportBook',{book});
 export const importBook=raw=>invoke('v2.importRaw',{raw});
 export const removeGame=(book,id)=>invoke('v2.removeGame',{book,id});
 export const removePreset=(book,id)=>invoke('v2.removePreset',{book,id});
+export const setReminderSettings=(book,settings)=>invoke('v2.setReminderSettings',{book,...settings});
+export const markNoPlayDay=(book,day)=>invoke('v2.markNoPlayDay',{book,...day});
+export const removeNoPlayDay=(book,date)=>invoke('v2.removeNoPlayDay',{book,date});
 
 function writeV2WithLegacyCheck(storage,expectedV2,expectedLegacy,nextRaw){
   const rollback=()=>{
@@ -132,7 +135,7 @@ export const commitExclusive=(store,base,next)=>localWrite(()=>commit(store,base
 export function replaceAfterReview(store,base,next){
   if(store.getItem(TABLE_STORAGE_KEY)!==base.raw||store.getItem(STORAGE_KEY)!==base.legacyRaw)fail('账本已在其他页面更改，请重新打开后再保存。');
   const legacyBase=base.legacyRaw===null?null:invoke('v2.legacySignatureRaw',{raw:base.legacyRaw});
-  const book=normalized({...next,revision:(base.book?.revision||0)+1,legacyBase});
+  const book=normalized({...next,...(base.book?.version===3?{version:3}:{}),revision:(base.book?.revision||0)+1,legacyBase});
   writeV2WithLegacyCheck(store,base.raw,base.legacyRaw,JSON.stringify(book));
   return snapshot(store);
 }

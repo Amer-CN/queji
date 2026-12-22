@@ -44,7 +44,7 @@ try{
   }else{
     const {coreInfo}=await import('./core.js');
     const core=coreInfo();
-    if(core.abi!==1||core.schema!==2)throw new Error('WASM 核心版本与当前账本格式不兼容。');
+    if(core.abi!==1||core.schema!==3)throw new Error('WASM 核心版本与当前账本格式不兼容。');
     const {startApp}=await import('./app.js');
     await startApp();
   }

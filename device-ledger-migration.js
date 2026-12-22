@@ -16,7 +16,7 @@ const digestInput=(values,selected)=>JSON.stringify({
   values:{v1:{present:values.v1!==null,raw:values.v1},v2:{present:values.v2!==null,raw:values.v2}},
   selected
 });
-const summary=payload=>({records:payload.records.length,people:payload.people?.length||0,presets:payload.presets?.length||0});
+const summary=payload=>({records:payload.records.length,people:payload.people?.length||0,presets:payload.presets?.length||0,...(payload.version===3?{noPlayDays:payload.noPlayDays.length}: {})});
 const FINGERPRINT_BYTES=new WeakMap();
 
 export function matchesDeviceLedgerFingerprint({fingerprint,storage=globalThis.localStorage}={}){
@@ -66,6 +66,6 @@ export async function inspectDeviceLedger({storage=globalThis.localStorage}={}){
   if(unresolvedLegacy)return blocked('legacy_conflict',fingerprint,sourceVersion,sourceHash);
   FINGERPRINT_BYTES.set(fingerprint,{bytes:captured,values:{...fingerprint}});
   const cloudPayload=payloadFromBook(payload),counts=summary(cloudPayload);
-  if(!counts.records&&!counts.people&&!counts.presets)return {status:'empty',sourceVersion,sourceHash,fingerprint};
+  if(!counts.records&&!counts.people&&!counts.presets&&cloudPayload.version!==3)return {status:'empty',sourceVersion,sourceHash,fingerprint};
   return {status:'ready',sourceVersion,sourceHash,fingerprint,payload:cloudPayload,summary:counts};
 }

@@ -16,15 +16,17 @@ function monthCover(records,{month}){
 
 function calendar(records,state){
   const cells=calendarCells(state.month,records);
+  const notes=new Map((state.noPlayDays||[]).map(day=>[day.date,day]));
   return `<section class="calendar-section" aria-label="牌局日历"><div class="calendar-panel">
     <div class="cal-week" aria-hidden="true">${[...'一二三四五六日'].map(x=>`<span>${x}</span>`).join('')}</div><div class="cal-days">${cells.map(c=>{
       if(c.date.length!==10||c.date<'0001-01-01')return '<span></span>';
       const kind=c.settled?resultKey(c.net):'pending',today=c.date===state.today,selected=state.date===c.date;
-      const describe=`${c.date}${today?' 今天':''}，${c.settled}场已结算${c.settled?'，净额'+money(c.net):''}${c.pending?'，'+c.pending+'场待结算':''}`;
+      const note=notes.get(c.date);
+      const describe=note?c.date+'，这天没打'+(note.reason?'，'+note.reason:''):`${c.date}${today?' 今天':''}，${c.settled}场已结算${c.settled?'，净额'+money(c.net):''}${c.pending?'，'+c.pending+'场待结算':''}`;
       const amount=c.settled?shortMoney(c.net):'待结';
       const caption=amount;
-      return `<button type="button" class="cal-day ${c.inMonth?'':'other-month'} ${today?'today':''} ${selected?'selected':''}" data-action="day" data-date="${c.date}" aria-pressed="${selected}" ${today?'aria-current="date"':''} aria-label="${esc(describe)}" title="${esc(describe)}"><span>${c.day}</span>${c.count?`<small class="cal-amount ${kind}">${caption}${c.pending&&c.settled?'·':''}</small>`:''}</button>`;
-    }).join('')}</div><p class="legend">金额为当天已结净额，圆点表示另有待结算牌局。点日期可查看明细。</p></div></section>`;
+      return `<button type="button" class="cal-day ${c.inMonth?'':'other-month'} ${today?'today':''} ${selected?'selected':''}" data-action="day" data-date="${c.date}" aria-pressed="${selected}" ${today?'aria-current="date"':''} aria-label="${esc(describe)}" title="${esc(describe)}"><span>${c.day}</span>${c.count?`<small class="cal-amount ${kind}">${caption}${c.pending&&c.settled?'·':''}</small>`:note?'<small class="cal-no-play">未打</small>':''}</button>`;
+    }).join('')}</div><p class="legend">金额为当天已结净额，圆点表示另有待结算牌局。「未打」表示已登记这天没打。点日期可查看明细或填写说明。</p></div></section>`;
 }
 
 const periodLabel=r=>periods[r.period]||'时段未记';
@@ -34,13 +36,15 @@ function row(r){
   const person=known.join('<span class="sep">·</span>');
   return `<li><button class="record-row" type="button" data-action="edit" data-id="${esc(r.id)}" id="rec-${esc(r.id)}"><span class="rec-text"><strong>${periodLabel(r)}</strong><small class="record-summary">${person||'未记牌友'}</small>${r.note?`<small class="row-note">${esc(r.note)}</small>`:''}</span><span class="rec-net rec-status ${kind}">${r.net===null?'待结算':shortMoney(r.net)}${r.net===0?'<small>打平</small>':''}</span>${icon('chevron-right',16)}</button></li>`;
 }
-function dayRows(rows,limit,global){
+function dayRows(rows,limit,global,notes=[]){
   const totals=new Map();
   for(const r of rows)totals.set(r.date,(totals.get(r.date)||0)+1);
-  return rows.slice(0,limit).map((r,i)=>{
-    if(rows[i-1]?.date===r.date)return row(r);
+  const items=[...rows.slice(0,limit).map(record=>({date:record.date,record})),...notes.map(note=>({date:note.date,note}))].sort((a,b)=>b.date.localeCompare(a.date));
+  return items.map((item,i)=>{
+    const r=item.record||item.note,markup=item.note?`<li><button type="button" class="no-play-row" data-action="no-play-day" data-date="${r.date}"><strong>这天没打</strong><span>${esc(r.reason||'未填写原因')}</span><small>修改说明</small></button></li>`:row(r);
+    if(items[i-1]?.date===r.date)return markup;
     const date=r.date,day=`${global?Number(date.slice(0,4))+'年':''}${cnDate(date)} 周${'日一二三四五六'[toDate(date).getDay()]}`;
-    return `<li class="day-heading"><time datetime="${date}">${day}</time><small>${totals.get(date)} 场</small></li>${row(r)}`;
+    return `<li class="day-heading"><time datetime="${date}">${day}</time><small>${item.note?'未打':totals.get(date)+' 场'}</small></li>${markup}`;
   }).join('');
 }
 function filterSelect(state){
@@ -53,10 +57,13 @@ function entries(records,state,calendarMode){
   const filtered=!!(global||state.date||state.filter!=='all');
   const subtitle=global?'所有月份的待结算场次':state.date?cnDate(state.date):cnMonth(state.month);
   const dayNet=state.date&&!global?stats(rows):null;
+  const notes=!global&&state.filter==='all'?(state.noPlayDays||[]).filter(day=>state.date?day.date===state.date:day.date.startsWith(state.month)):[];
+  const selectedNote=state.date&&!global?(state.noPlayDays||[]).find(day=>day.date===state.date):null;
+  const dayDetail=state.date&&!global&&!records.some(record=>record.date===state.date)&&state.date<=state.today?`<div class="no-play-detail" data-no-play-detail><h3>${selectedNote?'这天没打':'这天还没有登记'}</h3><p>${esc(selectedNote?(selectedNote.reason||'未填写原因'):'如果这天没有打麻将，可以留个说明。')}</p><button type="button" class="text-button" data-action="no-play-day" data-date="${state.date}">${selectedNote?'修改说明':'这天没打'}</button></div>`:'';
   const scope=`<div class="list-scope"><span>${subtitle}<i>·</i>${rows.length} 场${dayNet?.settled?`<i>·</i>净额 ${shortMoney(dayNet.net)} 元`:''}</span>${filtered?'<button class="scope-clear" data-action="clear-filter" type="button">清除筛选</button>':''}</div>`;
   const empty=`<div class="empty-entry"><h3>${filtered?'没有符合条件的牌局':'还没有牌局'}</h3><p>${filtered?'当前日期或结果下暂无记录。':'这一页，等你的第一场。'}</p>${filtered?'<button class="empty-link" type="button" data-action="clear-filter">查看本月记录</button>':`<button class="empty-link" type="button" data-action="new">记下第一场 ${icon('arrow-right',15)}</button>`}</div>`;
   return `<section class="records-section" aria-label="牌局记录">${calendarMode?filterSelect(state):''}${scope}
-    ${rows.length?`<ul class="records">${dayRows(rows,limit,global)}</ul>${rows.length>limit?`<button class="more" type="button" data-action="more">再看 ${Math.min(30,rows.length-limit)} 场 ${icon('chevron-down',15)}</button>`:''}`:empty}</section>`;
+    ${dayDetail}${rows.length||(!state.date&&notes.length)?`<ul class="records">${dayRows(rows,limit,global,state.date?[]:notes)}</ul>${rows.length>limit?`<button class="more" type="button" data-action="more">再看 ${Math.min(30,rows.length-limit)} 场 ${icon('chevron-down',15)}</button>`:''}`:dayDetail?'':empty}</section>`;
 }
 export function journal(records,state){
   const pending=historyRows(records,null,null,'pending'),p=pending[0];
