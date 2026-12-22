@@ -8,6 +8,7 @@ import {tableDashboard,seatChoices,unseatedChoices,lastTrio} from './table-view.
 import {directoryPage} from './directory.js';
 import {openTableBackup,downloadJSON} from './table-backup.js';
 import {addUpdateGuard,trackWrite} from './app-update.js';
+import {openSettingsPanel} from './settings-panel.js';
 
 export const isDirectoryConflict=error=>/账本已在其他页面更改|旧版账本.*更改|首版账本.*更改|并行更改|写入期间发生更改/.test(error?.message||'');
 
@@ -31,7 +32,7 @@ function currentParty(){
 }
 const route=()=>{const tab=location.hash.slice(1).split('/')[0];return Object.hasOwn(tabs,tab)?tab:'table'};
 let store,snap,problem='',offlineReady=false,timer,legacyDownloaded=false,picker=null;
-async function load(){const token=++loadSequence;try{const next=await repository.load();if(!alive||token!==loadSequence)return;store=repository.storage;snap=next;problem=''}catch(e){if(alive&&token===loadSequence){snap=null;problem=e.message||'无法读取账本'}}}
+async function load(){const token=++loadSequence;try{store=repository.storage;const next=await repository.load();if(!alive||token!==loadSequence)return;snap=next;problem=''}catch(e){if(alive&&token===loadSequence){snap=null;problem=e.message||'无法读取账本'}}}
 function announce(msg){if(!alive)return;toast.textContent=msg;toast.classList.add('visible');clearTimeout(timer);timer=setTimeout(()=>toast.classList.remove('visible'),3300)}
 function migration(){return snap.raw===null&&Boolean(snap.legacyRaw)&&snap.book.records.length>0}
 function heading(tab){return `<div class="page-head"><h1>${tabs[tab][0]}</h1>${tab==='friends'?'<button class="primary" data-action="directory">管理牌友</button>':''}</div>`}
@@ -262,7 +263,7 @@ function lookupFriend(){const [page,name]=location.hash.slice(1).split('/');if(p
     const {action:a,id,seat,person}=el.dataset;
     try{
     if(state.directorySaving){announce('正在保存牌友修改，请稍候');return}
-    if(a==='account'){account?.onSettings?.(el);return}if(a==='settings'){if(!account)backup(el);return}if(a==='backup'||a==='rescue'){backup(el);return}if(!snap)return;
+    if(a==='account'){account?.onSettings?.(el);return}if(a==='settings'){if(!account)openSettingsPanel({mode:'local',trigger:el,local:{onBackup:backup}});return}if(a==='backup'||a==='rescue'){backup(el);return}if(!snap)return;
     if(a==='export-legacy'){if(snap.legacyRaw!==null){downloadJSON(snap.legacyRaw,'雀迹-首版原始备份.json');legacyDownloaded=true;render()}return}
     if(a==='migrate'){if(legacyDownloaded)await write(snap.book,'原账已保留');return}
     if(a==='new'){await edit(el);return}

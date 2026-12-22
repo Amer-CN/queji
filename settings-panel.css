@@ -1,0 +1,35 @@
+.settings-panel { background:var(--paper); color:var(--ink); font:400 1rem/1.55 var(--sans); overflow-wrap:anywhere; }
+.settings-panel.account-dialog button { color:var(--ink); }
+.settings-panel h2 { font-size:1.5rem; }
+.settings-panel .backup-content { padding-top:4px; }
+.settings-panel.account-dialog section[data-settings-section] { display:block; padding:18px 0; border-bottom:1px solid var(--line); }
+.settings-panel section[data-settings-section]:last-child { border-bottom:0; }
+.settings-panel section[data-settings-section]>h3 { margin:0 0 8px; font:600 1.125rem/1.4 var(--serif); color:var(--ink); }
+.settings-panel section[data-settings-section]>p { margin:4px 0 10px; color:var(--muted); }
+.settings-panel .settings-local-title { font-weight:600; color:var(--ink); }
+.settings-panel button.settings-row { width:100%; min-height:56px; display:flex; align-items:center; justify-content:space-between; gap:14px; padding:12px 0; border:0; border-bottom:1px solid var(--line); border-radius:0; background:transparent; color:var(--ink); text-align:left; font-size:1rem; }
+.settings-panel .settings-row-copy { min-width:0; display:grid; gap:3px; }
+.settings-panel [data-settings-row-title] { font-weight:600; }
+.settings-panel .settings-row small { color:var(--muted); font-size:.8125rem; font-weight:400; line-height:1.5; }
+.settings-panel .settings-row .ico { color:var(--muted); }
+.settings-panel .settings-row[aria-expanded="true"]>.ico { transform:rotate(90deg); }
+.settings-panel .settings-row:last-child { border-bottom:0; }
+.settings-panel .backup-actions { justify-content:flex-start; }
+.settings-panel button[data-s="conflict"] { margin-top:12px; padding:12px; color:var(--red); border:1px solid var(--red); border-radius:6px; }
+.settings-panel button[data-s="delete"] { color:var(--red); }
+.settings-panel .backup-close { color:var(--ink); }
+.settings-panel.account-dialog :is([data-s="sync"],[type="submit"],.backup-primary) { color:#fff; background:var(--pine); border-color:var(--pine); }
+.settings-panel [data-update-section] [data-u="action"] { color:var(--ink); }
+.settings-panel .settings-sync-state { display:flex; align-items:center; gap:8px; }
+.settings-panel .settings-sync-state[data-tone="warn"] .account-dot { background:var(--ochre); }
+.settings-panel .settings-sync-state[data-tone="danger"] .account-dot { background:var(--red); }
+.settings-panel .settings-sync-state[data-tone="none"] .account-dot { background:var(--muted); }
+.settings-panel .settings-messages:has(>[data-s="notice"]:empty):has(>[data-s="error"][hidden]) { display:none; }
+.settings-panel [data-update-section] { padding:18px 0; border-bottom:1px solid var(--line); }
+.settings-panel [data-update-section]>h3 { font:600 1.125rem/1.4 var(--serif); color:var(--ink); }
+.settings-panel [data-update-section] button { margin-top:6px; }
+.settings-panel :is(button,input):focus-visible { outline:3px solid var(--focus-color); outline-offset:2px; }
+@media(forced-colors:active){
+ .settings-panel button.settings-row,.settings-panel button.settings-row:last-child { border-bottom:1px solid ButtonText; }
+ .settings-panel section[data-settings-section] { border-color:CanvasText; }
+}

@@ -197,9 +197,9 @@ export async function startAccountApp(config,dependencies={}){
  async function backup(trigger){if(!active)return;const a=active;const {openAccountBackup}=await import('./account-backup.js');if(a!==active)return;openAccountBackup({repository:a.repository,api:a.api,sync:a.repository.engine,trigger,onUpdated:next=>a.repository.publish(next),onMessage:message})}
  async function conflict(trigger){if(!active)return;const a=active,snapshot=await a.repository.load();const {openSyncConflict}=await import('./sync-conflict.js');if(a!==active)return;openSyncConflict({snapshot,repository:a.repository,trigger,onUpdated:next=>a.repository.publish(next),onMessage:message})}
   async function settings(trigger){
-   if(logoutUnresolved){showUnresolvedLogout();return}if(!active){showAuth();return}const a=active;if(a.starting){message('请先完成账号账本核对，再打开账号设置。');return}const ticket=generation,repository=a.repository,userId=a.userId,isCurrent=()=>!disposed&&active===a&&active.repository===repository&&active.userId===userId&&generation===ticket&&a.generation===ticket;const {openAccountSettings}=await import('./account-settings.js');if(!isCurrent())return;
+   if(logoutUnresolved){showUnresolvedLogout();return}if(!active){showAuth();return}const a=active;if(a.starting){message('请先完成账号账本核对，再打开账号设置。');return}const ticket=generation,repository=a.repository,userId=a.userId,isCurrent=()=>!disposed&&active===a&&active.repository===repository&&active.userId===userId&&generation===ticket&&a.generation===ticket;const {openSettingsPanel}=await import('./settings-panel.js');if(!isCurrent())return;
    const onlineReady=!a.localOnly&&!a.identityPending;
-   openAccountSettings({auth,repository,session:a.session,expectedUserId:userId,isCurrent,localOnly:a.localOnly,identityPending:a.identityPending,onLocalOnlyChange:async enabled=>{
+   openSettingsPanel({mode:'account',trigger,account:{auth,repository,session:a.session,expectedUserId:userId,isCurrent,localOnly:a.localOnly,identityPending:a.identityPending,onLocalOnlyChange:async enabled=>{
     if(!isCurrent())return false;
      if(enabled){if(auth.setLocalOnly?.(userId,true)!==true)return false;a.localOnly=true;a.identityPending=false;repository.engine.pause?.();status={status:'local_only'};updateAccountStatus(status);return true}
     let checked;try{checked=await auth.getSession()}catch{return false}if(!isCurrent())return false;
@@ -208,7 +208,7 @@ export async function startAccountApp(config,dependencies={}){
    },onSessionUpdated:session=>{if(isCurrent()&&session?.user?.id===userId)a.session=session},status,getStatus:()=>status,trigger,onMessage:message,onLogout:options=>signOut({...options,expectedOwner:a}),onBackup:backup,onConflict:onlineReady?conflict:null,
     onFeedback:onlineReady?async button=>{const {openFeedback}=await import('./feedback.js');if(a!==active)return;openFeedback({api:a.api,trigger:button,appVersion:'1.1.0',onMessage:message,getDiagnostics:()=>({appVersion:'1.1.0',platform:innerWidth<600?'phone':'desktop',syncStatus:status.status,online:navigator.onLine,protocolVersion:1})})}:null,
     onDelete:onlineReady?async button=>{const ticket=generation,repository=a.repository,userId=a.userId,isCurrent=()=>!disposed&&active===a&&active.repository===repository&&active.userId===userId&&generation===ticket&&a.generation===ticket;const {openAccountDeletion}=await import('./account-deletion.js');if(!isCurrent())return;openAccountDeletion({auth,repository,expectedUserId:userId,isCurrent,config,trigger:button,onMessage:message,onDeleted:createDeletionCompletion({owner:a,isCurrent,getSession:()=>auth.client.auth.getSession(),signOut})})}:null
-  });
+  }});
  }
  const migrationTerminal=status=>['complete','kept_account','kept_cloud'].includes(status);
  const cleanMigrationAccount=row=>{
