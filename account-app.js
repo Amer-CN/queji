@@ -1,4 +1,5 @@
 import {updateAccountStatus} from './account-status.js';
+import {addUpdateGuard} from './app-update.js';
 import {STORAGE_KEY,TABLE_STORAGE_KEY} from './storage-keys.js';
 
 export function createDeletionCompletion({owner,isCurrent,getSession,signOut}){
@@ -28,6 +29,18 @@ export async function startAccountApp(config,dependencies={}){
     const bootAuthChangeSignal=new Promise(resolve=>bootAuthChangeResolver=resolve);
   const MIGRATION_RETRY=Symbol('migration-retry');
   const cleanups=[];
+  const updateGuardController=new AbortController();
+  cleanups.push(()=>updateGuardController.abort());
+  cleanups.push(addUpdateGuard(()=>{
+   if(pendingLogout||logoutUnresolved)return 'busy';
+   if(!active){
+    const form=document.querySelector('#main form:not([hidden])');if(!form)return true;
+    if(form.getAttribute('aria-busy')==='true')return 'busy';
+    const entered=[...form.querySelectorAll('input,textarea,select')].some(field=>String(field.value||'').length>0);
+    return !entered||window.confirm('更新会清除正在填写的登录信息，确定继续吗？')||'unsaved';
+   }
+   return active.starting||active.migrationFence?'busy':true;
+  },{signal:updateGuardController.signal}));
   async function loadAccountModules(){
    if(!accountModulesPromise){
     accountModulesFailed=false;
@@ -53,10 +66,9 @@ export async function startAccountApp(config,dependencies={}){
    return accountModulesPromise;
   }
  document.body.classList.add('account-mode');
-  const toolbar=document.querySelector('.account-toolbar'),settingsButton=toolbar?.querySelector('[data-account-settings]');
-  if(toolbar){toolbar.hidden=false;cleanups.push(()=>{toolbar.hidden=true})}
-  const openSettings=()=>void settings(settingsButton||document.querySelector('.local-marker'));
-  settingsButton?.addEventListener('click',openSettings);if(settingsButton)cleanups.push(()=>settingsButton.removeEventListener('click',openSettings));
+  const settingsButton=document.querySelector('.mobile-head [data-action="settings"]');
+  const openSettings=()=>void settings(settingsButton);
+  if(settingsButton){settingsButton.addEventListener('click',openSettings);cleanups.push(()=>{settingsButton.removeEventListener('click',openSettings);settingsButton.dataset.tone='none';settingsButton.setAttribute('title','本机账本');for(const node of document.querySelectorAll('[data-settings-status]'))node.textContent='本机';for(const node of document.querySelectorAll('[data-account-status]'))node.textContent=''})}
  for(const file of ['auth.css','account-settings.css','feedback.css','account-mode.css']){
   if(!document.querySelector(`link[data-account-style="${file}"]`)){const link=document.createElement('link');link.rel='stylesheet';link.href='./'+file;link.dataset.accountStyle=file;document.head.append(link)}
  }
@@ -193,7 +205,7 @@ export async function startAccountApp(config,dependencies={}){
     let checked;try{checked=await auth.getSession()}catch{return false}if(!isCurrent())return false;
      if(checked?.data?.verified!==true||checked.data.session?.user?.id!==userId){if(checked?.data?.session?.user?.id&&checked.data.session.user.id!==userId)void activate(checked,++generation);return false}
      if(!sessionOwnerIsCurrent(a)||auth.setLocalOnly?.(userId,false,{requireCurrentOwner:true})!==true)return false;a.localOnly=false;await completeFastOwner(a,checked,generation);return isCurrent()
-   },onSessionUpdated:session=>{if(isCurrent()&&session?.user?.id===userId)a.session=session},status,getStatus:()=>status,trigger,onMessage:message,onLogout:options=>signOut({...options,expectedOwner:a}),onBackup:onlineReady?backup:null,onConflict:onlineReady?conflict:null,
+   },onSessionUpdated:session=>{if(isCurrent()&&session?.user?.id===userId)a.session=session},status,getStatus:()=>status,trigger,onMessage:message,onLogout:options=>signOut({...options,expectedOwner:a}),onBackup:backup,onConflict:onlineReady?conflict:null,
     onFeedback:onlineReady?async button=>{const {openFeedback}=await import('./feedback.js');if(a!==active)return;openFeedback({api:a.api,trigger:button,appVersion:'1.1.0',onMessage:message,getDiagnostics:()=>({appVersion:'1.1.0',platform:innerWidth<600?'phone':'desktop',syncStatus:status.status,online:navigator.onLine,protocolVersion:1})})}:null,
     onDelete:onlineReady?async button=>{const ticket=generation,repository=a.repository,userId=a.userId,isCurrent=()=>!disposed&&active===a&&active.repository===repository&&active.userId===userId&&generation===ticket&&a.generation===ticket;const {openAccountDeletion}=await import('./account-deletion.js');if(!isCurrent())return;openAccountDeletion({auth,repository,expectedUserId:userId,isCurrent,config,trigger:button,onMessage:message,onDeleted:createDeletionCompletion({owner:a,isCurrent,getSession:()=>auth.client.auth.getSession(),signOut})})}:null
   });
@@ -429,8 +441,6 @@ export async function startAccountApp(config,dependencies={}){
    })();
   };
   globalThis.addEventListener?.('storage',authStorageChanged);cleanups.push(()=>globalThis.removeEventListener?.('storage',authStorageChanged));
- const marker=document.querySelector('.local-marker');
- if(marker){marker.setAttribute('role','button');marker.tabIndex=0;const click=()=>void settings(marker);const key=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();click()}};marker.addEventListener('click',click);marker.addEventListener('keydown',key);cleanups.push(()=>{marker.removeEventListener('click',click);marker.removeEventListener('keydown',key)})}
   const unsubscribe=auth.onAuthStateChange((event,session)=>{
    if(disposed||logoutUnresolved||event==='INITIAL_SESSION'||event==='PASSWORD_RECOVERY')return;
   if(pendingLogout){

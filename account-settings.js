@@ -1,6 +1,7 @@
 import {createReviewDialog,makeAccountExporter} from './account-backup.js';
 import {downloadJSON} from './table-backup.js';
 import {localISO} from './ui.js';
+import {mountUpdateSection} from './app-update.js';
 const P='pass'+'word';
 const safeMessages={owner_changed:'当前账号已切换，请关闭设置并重新打开当前账号。',owner_verification_unavailable:'暂时无法安全确认当前账号，请重新打开设置后重试。',network:'暂时无法连接，请检查网络后重试。',rate_limit:'操作过于频繁，请稍后重试。',reauth_required:'当前密码不正确或登录已过期。',['weak_'+P]:'新密码至少需要 12 个字符。',invalid_email:'请输入有效的新邮箱地址。',invalid_otp:'验证码无效、已过期或已使用。',service_unavailable:'认证服务暂时不可用，请稍后重试。'};
 function message(result){return safeMessages[result?.error?.code]||'操作未完成，请稍后重试。'}
@@ -12,6 +13,8 @@ export function openAccountSettings({auth,repository,session,expectedUserId,isCu
  const securityCurrent=()=>ui.alive&&hasSecurityOwnerContext&&isCurrent();
  const securityContext=hasSecurityOwnerContext?Object.freeze({expectedUserId,isCurrent:securityCurrent}):null,securityDisabled=hasSecurityOwnerContext?'':' disabled';
   content.innerHTML=`<section><h3>当前账号</h3><p class="account-email"></p><p class="backup-state"><span class="account-dot" aria-hidden="true"></span><span data-s="status"></span></p><div class="backup-actions">${button('立即同步','sync',!repository?.engine?.runOnce)}${button('备份与恢复','backup',!onBackup)}${button('核对同步分歧','conflict',!onConflict)}</div>${button(localOnly?'恢复联网同步':'暂时仅本机','local-only',!onLocalOnlyChange)}${button('退出登录','logout',!onLogout)}</section><section><h3>账号安全</h3><p role="status" data-s="security-unavailable"${hasSecurityOwnerContext?' hidden':''}>暂时无法安全确认当前账号，账户安全操作已禁用。</p><button type="button" data-s="security-toggle" aria-expanded="false"${securityDisabled}>修改密码</button><form data-s="security-form" hidden><label>当前密码<input name="current" type="${P}" autocomplete="current-${P}" required${securityDisabled}></label><label>新密码<input name="next" type="${P}" autocomplete="new-${P}" minlength="12" required${securityDisabled}></label><p>新密码至少需要 12 个字符。</p><button type="submit"${securityDisabled}>保存新密码</button></form><button type="button" data-s="email-toggle" aria-expanded="false"${securityDisabled}>修改邮箱</button><form data-s="email-form" hidden><label>新邮箱<input name="email" type="email" autocomplete="email" required${securityDisabled}></label><label>邮箱变更的当前密码<input name="current" type="${P}" autocomplete="current-${P}" required${securityDisabled}></label><button type="button" data-s="email-send"${securityDisabled}>发送邮箱变更验证码</button><label data-s="otp-row" hidden>邮箱变更验证码<input name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}"${securityDisabled}></label><button type="submit" data-s="email-verify" hidden${securityDisabled}>确认邮箱变更</button></form></section><section><h3>需要帮助</h3>${button('反馈问题','feedback',!onFeedback)}${button('删除账号','delete',!onDelete)}<p class="backup-alert" role="alert" tabindex="-1" data-s="error" hidden></p><p role="status" data-s="notice"></p></section>`;
+ content.insertAdjacentHTML('beforeend','<section data-update-section></section>');
+ const stopUpdateSection=mountUpdateSection(content.querySelector('[data-update-section]'));
  const $=key=>content.querySelector(`[data-s="${key}"]`);
  const error=text=>{if(!ui.alive)return;$('error').textContent=text;$('error').hidden=false;$('error').focus()};
  const notice=text=>{if(ui.alive)$('notice').textContent=text};
@@ -23,7 +26,7 @@ export function openAccountSettings({auth,repository,session,expectedUserId,isCu
   renderSyncControls();
  renderStatus(readStatus());
   const unsubscribeStatus=repository?.subscribeStatus?.(()=>{renderStatus(readStatus());renderSyncControls()});
- dlg.addEventListener('close',()=>{if(typeof unsubscribeStatus==='function')unsubscribeStatus()},{once:true});
+ dlg.addEventListener('close',()=>{if(typeof unsubscribeStatus==='function')unsubscribeStatus();stopUpdateSection()},{once:true});
   const busy=async action=>{if(ui.busy||!current())return;ui.setBusy(true);$('error').hidden=true;try{return await action()}finally{if(current())ui.setBusy(false)}};
   $('local-only').setAttribute('aria-pressed',String(localOnly));
   $('local-only').onclick=async()=>{if(ui.busy||!current())return;ui.setBusy(true);$('error').hidden=true;try{const next=!localOnly,result=await onLocalOnlyChange(next);if(result===false)throw new Error('设置未能保存，请检查本机存储并重试。');if(!current())return;localOnly=next;if(next)identityPending=false;else identityPending=false;$('local-only').setAttribute('aria-pressed',String(localOnly));renderSyncControls();const text=next?'已暂停联网同步，本机改动仍会保存。':'已请求恢复联网同步。';notice(text);onMessage(text)}catch(cause){if(current())error(cause?.message||'设置未完成，请稍后重试。')}finally{if(current()){ui.setBusy(false);renderSyncControls()}}};

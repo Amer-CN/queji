@@ -1,6 +1,7 @@
 import {TABLE_STORAGE_KEY,snapshot,exportBook,importBook,localWrite,replaceAfterReview} from './table-book.js';
 import {STORAGE_KEY} from './ledger.js';
 import {esc,icon,localISO} from './ui.js';
+import {mountUpdateSection,trackWrite} from './app-update.js';
 export function downloadJSON(text,filename){const url=URL.createObjectURL(new Blob([text],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=filename;document.body.append(a);try{a.click()}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}}
 export function openTableBackup({store,initial,offlineReady=false,onUpdated,trigger}){
  const base=initial||{raw:store.getItem(TABLE_STORAGE_KEY),legacyRaw:store.getItem(STORAGE_KEY),book:null},book=base.book,changes=initial?.legacyChanges||[];
@@ -12,7 +13,8 @@ export function openTableBackup({store,initial,offlineReady=false,onUpdated,trig
  if($('legacy'))$('legacy').onclick=()=>{try{const text=store.getItem(STORAGE_KEY);if(text===null)throw Error('首版账本不存在');downloadJSON(text,'雀迹-首版原始备份.json')}catch(e){showError(e)}};
  $('choose').onclick=()=>input.click();$('cancel').onclick=()=>{candidate=null;sequence++;preview.hidden=true;status.textContent='已取消，账本未更改。'};
  input.onchange=async()=>{const file=input.files?.[0];input.value='';if(!file)return;candidate=null;preview.hidden=true;error.hidden=true;status.textContent='正在校验…';const token=++sequence;try{if(file.size>32*1024*1024)throw Error('备份文件超过 32 MB');const b=importBook(await file.text());if(token!==sequence||!dlg.open)return;candidate=b;$('summary').textContent=`${file.name} · ${b.records.length} 场 · ${b.people.length} 位牌友 · ${b.presets.length} 张常用桌`;const dates=b.records.map(r=>r.date).sort();$('range').textContent=dates.length?`${dates[0]} 至 ${dates.at(-1)}`:'这是空账备份，恢复后将没有场次。';status.textContent='校验通过，尚未替换。';preview.hidden=false}catch(e){if(token===sequence&&dlg.open){status.textContent='';showError(e)}}};
- async function apply(next){if(busy)return;busy=true;try{const saved=await localWrite(()=>replaceAfterReview(store,base,next));onUpdated(saved);dlg.close()}catch(e){showError(e)}finally{busy=false}}
+ async function apply(next){if(busy)return;busy=true;try{const saved=await trackWrite(localWrite(()=>replaceAfterReview(store,base,next)));onUpdated(saved);dlg.close()}catch(e){showError(e)}finally{busy=false}}
  $('confirm').onclick=()=>{if(candidate)apply(candidate)};if($('ack'))$('ack').onclick=()=>{if(confirm('保留当前新版记录，接受已核对的首版差异？首版原始数据将继续保留。'))apply(book)};
- dlg.addEventListener('close',()=>{sequence++;candidate=null;dlg.remove();if(trigger?.isConnected)trigger.focus({preventScroll:true})},{once:true});document.body.append(dlg);dlg.showModal();dlg.querySelector('h2').focus();
+ dlg.insertAdjacentHTML('beforeend','<section data-update-section></section>');const stopUpdateSection=mountUpdateSection(dlg.querySelector('[data-update-section]'));
+ dlg.addEventListener('close',()=>{sequence++;candidate=null;stopUpdateSection();dlg.remove();if(trigger?.isConnected)trigger.focus({preventScroll:true})},{once:true});document.body.append(dlg);dlg.showModal();dlg.querySelector('h2').focus();
 }

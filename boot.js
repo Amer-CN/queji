@@ -1,7 +1,10 @@
 import {STORAGE_KEY,TABLE_STORAGE_KEY} from './storage-keys.js';
 import runtimeConfig from './runtime-config.js';
+import {startAppUpdates} from './app-update.js';
 
 window.QUEJI_RUNTIME_CONFIG=runtimeConfig;
+// Before the ledger loads, so even a broken boot can still reach a fixed version.
+startAppUpdates();
 
 const main=document.querySelector('#main');
 function rawBytesDownload(key,label){

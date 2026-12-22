@@ -7,6 +7,7 @@ import * as table from './table-book.js';
 import {tableDashboard,seatChoices,unseatedChoices,lastTrio} from './table-view.js';
 import {directoryPage} from './directory.js';
 import {openTableBackup,downloadJSON} from './table-backup.js';
+import {addUpdateGuard,trackWrite} from './app-update.js';
 
 export const isDirectoryConflict=error=>/账本已在其他页面更改|旧版账本.*更改|首版账本.*更改|并行更改|写入期间发生更改/.test(error?.message||'');
 
@@ -51,7 +52,7 @@ function render(){
   if(snap.legacyChanges.length)main.insertAdjacentHTML('afterbegin','<aside class="legacy-conflict"><b>首版页面另有更改</b><button data-action="backup">查看差异与备份</button></aside>');
 }
  function accept(next,msg){if(!alive)return;if(state.directory&&state.directoryBase&&(state.directoryBase.raw!==next.raw||state.directoryBase.legacyRaw!==next.legacyRaw)){if(directoryChanges().length){state.directoryConflict=true;state.directoryError='账本已在其他页面更新；当前草稿已保留。请返回牌友页后重新打开管理牌友。'}else{state.directoryBase=next;state.directoryConflict=false}}snap=next;problem='';render();if(msg)announce(msg)}
- async function write(next,msg,base=snap,afterCommit=()=>{}){if(!alive)throw new Error('账本已关闭，请重新登录。');const saved=await repository.commit(base,next);if(!alive)throw new Error('账本已关闭。');afterCommit(saved);accept(saved,msg)}
+ async function write(next,msg,base=snap,afterCommit=()=>{}){if(!alive)throw new Error('账本已关闭，请重新登录。');const saved=await trackWrite(repository.commit(base,next));if(!alive)throw new Error('账本已关闭。');afterCommit(saved);accept(saved,msg)}
  function directoryChanges(){
    const book=state.directoryBase?.book||snap?.book;if(!book)return [];
    return book.people.flatMap(person=>{
@@ -98,6 +99,14 @@ function render(){
    if(state.directorySaving){event.preventDefault();announce('正在保存牌友修改，请稍候');return}
    if(!confirmDirectoryLeave())event.preventDefault();else state.directory=false;
  });
+ // Unsaved friend edits block an update reload; the user decides when they chose 更新 on this page.
+ addUpdateGuard(({interactive})=>{
+   if(!state.directory)return true;
+   if(state.directorySaving)return false;
+   if(!directoryChanges().length)return true;
+   if(!interactive||!confirmDirectoryLeave())return false;
+   state.directory=false;render();return true;
+ },{signal:controller.signal});
  listen(window,'beforeunload',event=>{
    if(!state.directory||(!state.directorySaving&&!directoryChanges().length))return;
    event.preventDefault();event.returnValue='';
@@ -253,7 +262,7 @@ function lookupFriend(){const [page,name]=location.hash.slice(1).split('/');if(p
     const {action:a,id,seat,person}=el.dataset;
     try{
     if(state.directorySaving){announce('正在保存牌友修改，请稍候');return}
-    if(a==='account'){account?.onSettings?.(el);return}if(a==='backup'||a==='rescue'){backup(el);return}if(!snap)return;
+    if(a==='account'){account?.onSettings?.(el);return}if(a==='settings'){if(!account)backup(el);return}if(a==='backup'||a==='rescue'){backup(el);return}if(!snap)return;
     if(a==='export-legacy'){if(snap.legacyRaw!==null){downloadJSON(snap.legacyRaw,'雀迹-首版原始备份.json');legacyDownloaded=true;render()}return}
     if(a==='migrate'){if(legacyDownloaded)await write(snap.book,'原账已保留');return}
     if(a==='new'){await edit(el);return}
@@ -344,7 +353,7 @@ async function reload(){const before=snap?.raw,old=snap?.legacyRaw,day=state.tod
 listen(window,'storage',e=>{if([STORAGE_KEY,table.TABLE_STORAGE_KEY,null].includes(e.key))reload()});listen(document,'visibilitychange',()=>{if(!document.hidden)reload()});
 await load();if(!alive)return;lookupFriend();render();
 const unsubscribe=repository.subscribe?.(next=>accept(next));
-if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).then(()=>{offlineReady=true}).catch(()=>{});
+if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.ready.then(()=>{offlineReady=true}).catch(()=>{});
 
 return {reload,dispose({disposeRepository=true}={}){if(!alive)return;alive=false;loadSequence++;controller.abort();unsubscribe?.();clearTimeout(timer);picker?.remove();for(const dialog of document.querySelectorAll('dialog')){dialog.remove()}if(disposeRepository)void repository.dispose?.()}};
 }
